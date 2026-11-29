@@ -10,8 +10,10 @@ use App\Jobs\SendSessionQualityRatingRequestsJob;
 use App\Jobs\SendSubscriptionEndedEmailsJob;
 use App\Jobs\SendSubscriptionEndingSoonNotificationsJob;
 use App\Jobs\SendSessionRemindersJob;
+use App\Models\Booking;
 use App\Models\Student;
 use App\Services\RankingService;
+use App\Services\SessionService;
 use App\Support\RegionMatcher;
 use Database\Seeders\TrialPackagesSeeder;
 use Illuminate\Foundation\Inspiring;
@@ -69,6 +71,32 @@ Artisan::command('chat:backfill-conversations {--dry-run : عرض العدد د�
 
     $this->info("أزواج مؤهلة: {$pairs->count()}، محادثات جديدة: {$created}");
 })->purpose('إنشاء محادثات للعلاقات المؤكدة السابقة لإطلاق نظام المحادثة');
+
+// مرة واحدة بعد ربط رصيد الحجز بإغلاق الجلسات (ويمكن إعادته بأمان): sessions_used كان لا يُخصم إلا
+// بتسجيل حضور يدوي لا تستدعيه الواجهة، فبقي صفراً وبقيت الحجوزات confirmed بعد انتهائها. يعيد
+// اشتقاقه لكل حجز مدفوع بـ SessionService::syncBookingUsage. --dry-run ينفّذ داخل معاملة ويتراجع.
+Artisan::command('bookings:sync-usage {--dry-run : عرض ما سيتغير دون حفظ}', function (SessionService $sessions) {
+    $changed = 0;
+    $completed = 0;
+
+    DB::beginTransaction();
+
+    Booking::whereIn('status', ['confirmed', 'active', 'completed'])->chunkById(200, function ($bookings) use ($sessions, &$changed, &$completed) {
+        foreach ($bookings as $booking) {
+            $before = [$booking->sessions_used, $booking->status];
+            $sessions->syncBookingUsage($booking);
+
+            if ($before !== [$booking->sessions_used, $booking->status]) {
+                $changed++;
+                $completed += $booking->status === 'completed' && $before[1] !== 'completed' ? 1 : 0;
+            }
+        }
+    });
+
+    $this->option('dry-run') ? DB::rollBack() : DB::commit();
+
+    $this->info("حجوزات تغيّر رصيدها: {$changed}، صارت مكتملة: {$completed}".($this->option('dry-run') ? ' (dry-run — لم يُحفظ شيء)' : ''));
+})->purpose('إعادة حساب الجلسات المستخدمة وحالة "مكتمل" للحجوزات المدفوعة من جلساتها المغلقة');
 
 // مرة واحدة بعد إضافة جدولي countries/regions (ويمكن إعادته بأمان): يطابق students.city
 // و students.country النصّيين القديمين مع الولايات/الدول للطلاب بلا موقع، ويطبع القيم غير

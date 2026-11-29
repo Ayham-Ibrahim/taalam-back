@@ -58,15 +58,123 @@ class AttendanceNoShowTest extends TestCase
     {
         [$teacher] = $this->createVerifiedTeacher();
         [$booking, $session] = $this->createBookingWithSession($teacher, now()->addHours(2));
-        // محاكاة أن 3 من أصل 4 جلسات استُهلكت مسبقاً — هذه هي الأخيرة
-        $booking->update(['sessions_used' => 3, 'sessions_remaining' => 1]);
+        // باقة بجلسة واحدة — هذه هي الأخيرة (الرصيد يُشتق من الجلسات، فلا يُحاكى بضبط sessions_used)
+        $booking->update(['sessions_total' => 1, 'sessions_remaining' => 1]);
         $attendee = $this->attendeeFor($session, $booking);
 
         app(SessionService::class)->markPresent($attendee);
 
-        $this->assertSame(4, $booking->fresh()->sessions_used);
+        $this->assertSame(1, $booking->fresh()->sessions_used);
         $this->assertSame(0, $booking->fresh()->sessions_remaining);
         $this->assertSame('completed', $booking->fresh()->status);
+    }
+
+    /**
+     * المسار الفعلي: لا تسجيل يدوي — CompleteEndedSessionsJob يغلق الجلسة المنتهية فيُخصم الرصيد،
+     * وبانتهاء آخر جلسة يصير الحجز completed (نسبة الاستخدام 100%)
+     */
+    public function test_closing_ended_sessions_consumes_the_balance_and_completes_the_booking(): void
+    {
+        [$teacher] = $this->createVerifiedTeacher();
+        [$booking, $session] = $this->createBookingWithSession($teacher, now()->subHours(3));
+        $booking->update(['sessions_total' => 2, 'sessions_remaining' => 2]);
+        $this->attendeeFor($session, $booking);
+        $second = $this->addSession($booking, now()->subHours(2));
+
+        app(SessionService::class)->completeEndedSessions();
+
+        $this->assertSame('completed', $second->fresh()->status);
+        $this->assertSame(2, $booking->fresh()->sessions_used);
+        $this->assertSame(0, $booking->fresh()->sessions_remaining);
+        $this->assertSame('completed', $booking->fresh()->status);
+    }
+
+    public function test_only_teacher_absence_is_not_deducted(): void
+    {
+        [$teacher] = $this->createVerifiedTeacher();
+        [$booking, $attended] = $this->createBookingWithSession($teacher, now()->subDays(3));
+        $this->attendeeFor($attended, $booking);
+        $attended->update(['status' => 'completed', 'attendance_outcome' => ClassSession::OUTCOME_ATTENDED]);
+        $this->addSession($booking, now()->subDays(2))->update(['status' => 'completed', 'attendance_outcome' => ClassSession::OUTCOME_STUDENT_NO_SHOW]);
+        $this->addSession($booking, now()->subDay())->update(['status' => 'completed', 'attendance_outcome' => ClassSession::OUTCOME_TEACHER_ABSENT]);
+        $this->addSession($booking, now()->addDay());
+
+        app(SessionService::class)->syncBookingUsage($booking);
+
+        $this->assertSame(2, $booking->fresh()->sessions_used);
+        $this->assertSame(2, $booking->fresh()->sessions_remaining);
+        $this->assertSame('confirmed', $booking->fresh()->status);
+    }
+
+    /** تعويضية جلسة غاب عنها الطالب (استثناء الأدمن): تُحتسب مرة واحدة لا مرتين */
+    public function test_a_session_with_a_makeup_is_counted_once_through_its_makeup(): void
+    {
+        [$teacher] = $this->createVerifiedTeacher();
+        [$booking, $original] = $this->createBookingWithSession($teacher, now()->subDays(2));
+        $this->attendeeFor($original, $booking);
+        $original->update(['status' => 'completed', 'attendance_outcome' => ClassSession::OUTCOME_STUDENT_NO_SHOW]);
+
+        $service = app(SessionService::class);
+        $service->syncBookingUsage($booking);
+        $this->assertSame(1, $booking->fresh()->sessions_used);
+
+        $makeup = $service->createMakeupSession($original, now()->subDay());
+        $this->assertSame(0, $booking->fresh()->sessions_used);
+
+        $makeup->update(['status' => 'completed', 'attendance_outcome' => ClassSession::OUTCOME_ATTENDED]);
+        $service->syncBookingUsage($booking);
+        $this->assertSame(1, $booking->fresh()->sessions_used);
+    }
+
+    /** بيانات شاذة: جلسات أكثر من sessions_total — لا "مكتمل" ما دامت له جلسة قادمة لم تُحتسب */
+    public function test_booking_is_not_completed_while_it_still_has_an_upcoming_session(): void
+    {
+        [$teacher] = $this->createVerifiedTeacher();
+        [$booking, $session] = $this->createBookingWithSession($teacher, now()->subDay());
+        $booking->update(['sessions_total' => 1, 'sessions_remaining' => 1]);
+        $this->attendeeFor($session, $booking);
+        $session->update(['status' => 'completed', 'attendance_outcome' => ClassSession::OUTCOME_ATTENDED]);
+        $this->addSession($booking, now()->addDay());
+
+        app(SessionService::class)->syncBookingUsage($booking);
+
+        $this->assertSame(1, $booking->fresh()->sessions_used);
+        $this->assertSame('confirmed', $booking->fresh()->status);
+    }
+
+    /** الحجز الملغى/المنتهي ليس اشتراكاً — لا يُلمس رصيده ولا حالته */
+    public function test_cancelled_booking_is_left_untouched(): void
+    {
+        [$teacher] = $this->createVerifiedTeacher();
+        [$booking, $session] = $this->createBookingWithSession($teacher, now()->subDay());
+        $this->attendeeFor($session, $booking);
+        $booking->update(['status' => 'cancelled']);
+        $session->update(['status' => 'completed', 'attendance_outcome' => ClassSession::OUTCOME_ATTENDED]);
+
+        app(SessionService::class)->syncBookingUsage($booking);
+
+        $this->assertSame(0, $booking->fresh()->sessions_used);
+        $this->assertSame('cancelled', $booking->fresh()->status);
+    }
+
+    /** تصحيح الحضور يعيد الحساب في الاتجاهين — حجز مكتمل يعود confirmed إن نقص المستهلَك */
+    public function test_usage_is_recomputed_when_an_outcome_changes(): void
+    {
+        [$teacher] = $this->createVerifiedTeacher();
+        [$booking, $session] = $this->createBookingWithSession($teacher, now()->subDay());
+        $booking->update(['sessions_total' => 1, 'sessions_remaining' => 1]);
+        $this->attendeeFor($session, $booking);
+        $session->update(['status' => 'completed', 'attendance_outcome' => ClassSession::OUTCOME_ATTENDED]);
+
+        $service = app(SessionService::class);
+        $service->syncBookingUsage($booking);
+        $this->assertSame('completed', $booking->fresh()->status);
+
+        $session->update(['attendance_outcome' => ClassSession::OUTCOME_TEACHER_ABSENT]);
+        $service->syncBookingUsage($booking->fresh());
+
+        $this->assertSame(0, $booking->fresh()->sessions_used);
+        $this->assertSame('confirmed', $booking->fresh()->status);
     }
 
     public function test_booking_status_is_unchanged_while_sessions_remain(): void
@@ -187,6 +295,20 @@ class AttendanceNoShowTest extends TestCase
         ]);
 
         return [$booking, $session];
+    }
+
+    private function addSession(Booking $booking, Carbon $scheduledAt): ClassSession
+    {
+        $session = $booking->sessions()->create([
+            'teacher_id' => $booking->teacher_id,
+            'sequence_no' => $booking->sessions()->count() + 1,
+            'scheduled_at' => $scheduledAt,
+            'duration_min' => 60,
+            'status' => 'scheduled',
+        ]);
+        $this->attendeeFor($session, $booking);
+
+        return $session;
     }
 
     private function attendeeFor(ClassSession $session, Booking $booking): SessionAttendee

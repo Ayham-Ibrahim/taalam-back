@@ -184,7 +184,7 @@ class SessionService
             'joined_at' => $attendee->joined_at ?? now(),
         ]);
 
-        $this->consumeSessionCredit($attendee);
+        $this->syncUsageForSessions([$attendee->class_session_id]);
 
         return $attendee->fresh();
     }
@@ -219,7 +219,7 @@ class SessionService
             'deducted_from_balance' => true,
         ]);
 
-        $this->consumeSessionCredit($attendee);
+        $this->syncUsageForSessions([$attendee->class_session_id]);
 
         return $attendee->fresh();
     }
@@ -430,6 +430,9 @@ class SessionService
             CreateBbbRoomJob::dispatch($makeup->id)->afterCommit();
         }
 
+        // الأصلية لم تعد تُحتسب من الرصيد — التعويضية تُحتسب بدلها حين تُغلق
+        $this->syncUsageForSessions([$original->id]);
+
         return $makeup;
     }
 
@@ -544,35 +547,72 @@ class SessionService
     }
 
     /**
-     * تُحتسَب الجلسة من رصيد الحجز فقط للباقات (bookings.sessions_used/remaining) —
-     * تسجيلات الدورات (enrollments) لا تملك هذا المفهوم أصلاً في المخطط.
+     * رصيد الحجز (bookings.sessions_used/remaining) يُعاد اشتقاقه كاملاً من جلساته بدل زيادته
+     * جلسة جلسة — فتصحيح الحضور لاحقاً (recomputeCompletedOutcome) أو إنشاء تعويضية يصحّحه، ولا
+     * تُحتسب جلسة مرتين. المستهلَك: كل جلسة أُغلقت (completed، أو no_show_student القديمة) إلا
+     * غياب المعلم، أو سُجّل فيها حضور/غياب يدوي مخصوم، والجلسة التي لها تعويضية تُحتسب تعويضيتها
+     * بدلها. غياب الطالب يُحتسب.
+     *
+     * باستهلاك كل الجلسات يصير الحجز المدفوع completed (نسبة الاستخدام 100% وحالة "مكتمل")، ويعود
+     * confirmed إن صُحّح حضور فنقص المستهلَك. تسجيلات الدورات (enrollments) لا رصيد لها في المخطط.
      */
-    private function consumeSessionCredit(SessionAttendee $attendee): void
+    public function syncBookingUsage(Booking $booking): void
     {
-        if (! $attendee->booking_id) {
+        // نسخة المستدعي قد تكون قديمة (مزامنة أخرى عدّلت الصف) — فيظن update أن لا تغيير فلا يحفظ
+        $booking->refresh();
+
+        // الملغى/المنتهي/غير المدفوع ليس اشتراكاً — يبقى صفّه كما هو (سطر حضوره يبقى بعد إلغائه)
+        if (! in_array($booking->status, ClassSession::PAID_BOOKING_STATUSES, true)) {
             return;
         }
 
-        $booking = Booking::find($attendee->booking_id);
+        $closedAndConsumed = fn ($s) => $s
+            ->where(fn ($c) => $c->where('status', 'completed')
+                ->where(fn ($o) => $o->whereNull('attendance_outcome')
+                    ->orWhere('attendance_outcome', '!=', ClassSession::OUTCOME_TEACHER_ABSENT)))
+            ->orWhere('status', 'no_show_student');
 
-        if (! $booking || $booking->sessions_used >= $booking->sessions_total) {
-            return;
-        }
+        $used = SessionAttendee::query()
+            ->where('booking_id', $booking->id)
+            // تسجيل يدوي صريح (markPresent/recordStudentAbsence) يُحتسب ولو قبل إغلاق الجلسة
+            ->where(fn ($a) => $a->where('attendance', 'present')
+                ->orWhere('deducted_from_balance', true)
+                ->orWhereHas('session', $closedAndConsumed))
+            ->whereHas('session', fn ($s) => $s->whereDoesntHave('makeupSessions'))
+            ->count();
 
-        $newUsed = $booking->sessions_used + 1;
-        $isNowComplete = $newUsed >= $booking->sessions_total;
+        $used = min($used, $booking->sessions_total);
+
+        // احتياط لبيانات شاذة (جلسات أكثر من sessions_total): لا "مكتمل" وله جلسة لم تُعقد ولم تُحتسب بعد
+        $hasPendingSession = SessionAttendee::where('booking_id', $booking->id)
+            ->where('attendance', '!=', 'present')
+            ->where('deducted_from_balance', false)
+            ->whereHas('session', fn ($s) => $s->where('status', 'scheduled'))
+            ->exists();
+        $isFinished = $booking->sessions_total > 0 && $used >= $booking->sessions_total && ! $hasPendingSession;
+
+        $status = match (true) {
+            $isFinished && in_array($booking->status, ['confirmed', 'active'], true) => 'completed',
+            ! $isFinished && $booking->status === 'completed' => 'confirmed',
+            default => $booking->status,
+        };
 
         $booking->update([
-            'sessions_used' => $newUsed,
-            'sessions_remaining' => $booking->sessions_total - $newUsed,
-            // 'completed' معرَّفة أصلاً في enum الحالة لكنها لم تكن تُضبَط هنا قط
-            // — يبقى الحجز confirmed/active للأبد حتى بعد استهلاك كل جلساته
-            // فعلياً، فيمنع BookingService::assertNoOpenBookingForPackage الطالب
-            // من الاشتراك بنفس الباقة مجدداً رغم انتهائها فعلاً.
-            ...($isNowComplete && in_array($booking->status, ['confirmed', 'active'], true)
-                ? ['status' => 'completed']
-                : []),
+            'sessions_used' => $used,
+            'sessions_remaining' => $booking->sessions_total - $used,
+            'status' => $status,
         ]);
+    }
+
+    /** @param  iterable<int>  $sessionIds */
+    private function syncUsageForSessions(iterable $sessionIds): void
+    {
+        $bookingIds = SessionAttendee::whereIn('class_session_id', collect($sessionIds)->all())
+            ->whereNotNull('booking_id')
+            ->distinct()
+            ->pluck('booking_id');
+
+        Booking::whereIn('id', $bookingIds)->get()->each(fn (Booking $booking) => $this->syncBookingUsage($booking));
     }
 
     /**
@@ -607,11 +647,18 @@ class SessionService
             ->where('status', 'scheduled')
             ->whereRaw('DATE_ADD(scheduled_at, INTERVAL duration_min MINUTE) < ?', [now()])
             ->chunkById(200, function ($sessions) use ($trackedSince, $noShowCompensationPercent, $lateMinutes, &$completed) {
+                $closed = [];
+
                 foreach ($sessions as $session) {
-                    $completed += ClassSession::whereKey($session->id)
+                    if (ClassSession::whereKey($session->id)
                         ->where('status', 'scheduled')
-                        ->update(['status' => 'completed'] + $this->outcomeAttributes($session, $trackedSince, $noShowCompensationPercent, $lateMinutes));
+                        ->update(['status' => 'completed'] + $this->outcomeAttributes($session, $trackedSince, $noShowCompensationPercent, $lateMinutes))) {
+                        $closed[] = $session->id;
+                    }
                 }
+
+                $completed += count($closed);
+                $this->syncUsageForSessions($closed);
             });
 
         return $completed;
@@ -643,6 +690,7 @@ class SessionService
 
         $old = $session->only(array_keys($attributes));
         $session->update($attributes);
+        $this->syncUsageForSessions([$session->id]);
 
         $this->audit('session.attendance_outcome_recomputed', $session, $old, $attributes);
     }
