@@ -85,6 +85,8 @@ class AcademicSupportFinanceExport implements WithMultipleSheets
             'الخصومات',
             'مستحق الداعم (التزام المنصة)',
             'أرباح المنصة',
+            'آخر تاريخ حجز',
+            'آخر تأكيد دفع',
         ], array_map(fn (array $row) => [
             $row['supporterName'],
             $row['packagesCount'],
@@ -94,6 +96,8 @@ class AcademicSupportFinanceExport implements WithMultipleSheets
             $row['discountAmount'],
             $row['supporterAmount'],
             $row['platformAmount'],
+            $row['lastBookedAt'],
+            $row['lastConfirmedAt'],
         ], $supporters), [
             'الإجمالي',
             $this->sum($supporters, 'packagesCount'),
@@ -103,6 +107,8 @@ class AcademicSupportFinanceExport implements WithMultipleSheets
             $this->sum($supporters, 'discountAmount'),
             $this->sum($supporters, 'supporterAmount'),
             $this->sum($supporters, 'platformAmount'),
+            '',
+            '',
         ]);
     }
 
@@ -148,7 +154,6 @@ class AcademicSupportFinanceExport implements WithMultipleSheets
     {
         return new ReportSheet('تفاصيل الاشتراكات', [
             'رقم الاشتراك',
-            'تاريخ الدفع',
             'الطالب',
             'الداعم',
             'الباقة',
@@ -163,9 +168,10 @@ class AcademicSupportFinanceExport implements WithMultipleSheets
             'نسبة المنصة %',
             'أرباح المنصة',
             'العملة',
+            'تاريخ الحجز',
+            'تاريخ تأكيد الدفع',
         ], array_map(fn (array $row) => [
             $row['purchaseId'],
-            $row['confirmedAt'],
             $row['studentName'],
             $row['supporterName'],
             $row['packageTitle'],
@@ -180,8 +186,10 @@ class AcademicSupportFinanceExport implements WithMultipleSheets
             $row['platformPercent'],
             $row['platformAmount'],
             $row['currency'],
+            $row['bookedAt'],
+            $row['confirmedAt'],
         ], $purchases), [
-            'الإجمالي', '', '', '', '', '', '',
+            'الإجمالي', '', '', '', '', '',
             $this->sum($purchases, 'listPrice'),
             '',
             $this->sum($purchases, 'discountAmount'),
@@ -190,7 +198,7 @@ class AcademicSupportFinanceExport implements WithMultipleSheets
             $this->sum($purchases, 'supporterAmount'),
             '',
             $this->sum($purchases, 'platformAmount'),
-            '',
+            '', '', '',
         ]);
     }
 

@@ -61,6 +61,7 @@ class AcademicSupportFinanceReportService
 
         return [
             'purchaseId' => $purchase->id,
+            'bookedAt' => $purchase->created_at?->format('Y-m-d H:i'),
             'confirmedAt' => $purchase->confirmed_at?->format('Y-m-d H:i'),
             'studentName' => $purchase->student?->user?->name,
             'supporterId' => $purchase->academic_supporter_id,
@@ -103,7 +104,7 @@ class AcademicSupportFinanceReportService
         ];
     }
 
-    /** صف لكل داعم: إجمالي ما دفعه طلابه، ومستحقه (التزام المنصة تجاهه)، وعائد المنصة منه */
+    /** صف لكل داعم: إجمالي ما دفعه طلابه، ومستحقه (التزام المنصة تجاهه)، وعائد المنصة منه، وأحدث تاريخي حجز وتأكيد دفع */
     private function supporterRows(Collection $rows): array
     {
         return $rows->groupBy('supporterId')
@@ -113,6 +114,9 @@ class AcademicSupportFinanceReportService
                 'packagesCount' => $group->pluck('packageId')->unique()->count(),
                 'subjects' => $group->pluck('subjects')->flatten()->unique()->values()->all(),
                 'purchasesCount' => $group->count(),
+                // الصف يجمع عدة اشتراكات — يُعرض أحدث تاريخ حجز وأحدث تأكيد دفع بينها
+                'lastBookedAt' => $group->max('bookedAt'),
+                'lastConfirmedAt' => $group->max('confirmedAt'),
                 'studentsPaid' => round((float) $group->sum('amountPaid'), 2),
                 'discountAmount' => round((float) $group->sum('discountAmount'), 2),
                 'supporterAmount' => round((float) $group->sum('supporterAmount'), 2),

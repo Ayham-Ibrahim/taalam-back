@@ -141,7 +141,7 @@ class AcademicSupportFinanceReportTest extends TestCase
                 // صف الاشتراك + صف الإجمالي
                 && count($purchaseRows) === 2
                 && $purchaseRows[1][0] === 'الإجمالي'
-                && $purchaseRows[1][10] == 300;
+                && $purchaseRows[1][9] == 300;
         });
     }
 
