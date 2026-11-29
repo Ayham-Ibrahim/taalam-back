@@ -67,6 +67,38 @@ class TeacherAcademicSupportTest extends TestCase
         }
     }
 
+    /** نسبة ربح صفر مقبولة (الداعم يتنازل عن كامل حصته لمنصة)، أي نسبة سالبة مرفوضة */
+    public function test_support_package_accepts_zero_profit_percent_but_rejects_negative(): void
+    {
+        $adminToken = User::factory()->admin()->create()->createToken('t')->plainTextToken;
+        $teacher = $this->createTeacher('university', 'verified');
+        $link = $this->withToken($adminToken)->postJson("/api/teachers/{$teacher->id}/academic-supporter");
+        $supporterId = $link->json('data.academic_supporter_id');
+        $subject = Subject::create(['code' => 'ts-'.uniqid(), 'name_ar' => 'تفاضل', 'education_type' => 'university']);
+
+        $zeroPercent = $this->withToken($adminToken)->postJson('/api/support-packages', [
+            'academic_supporter_id' => $supporterId,
+            'title' => 'دعم بلا نسبة للداعم',
+            'tier' => 'basic',
+            'subject_ids' => [$subject->id],
+            'price' => 500,
+            'supporter_profit_percent' => 0,
+            'description' => 'كل العائد للمنصة',
+        ]);
+        $zeroPercent->assertCreated()->assertJsonPath('data.supporter_profit_percent', 0);
+
+        $negativePercent = $this->withToken($adminToken)->postJson('/api/support-packages', [
+            'academic_supporter_id' => $supporterId,
+            'title' => 'دعم بنسبة سالبة',
+            'tier' => 'basic',
+            'subject_ids' => [$subject->id],
+            'price' => 500,
+            'supporter_profit_percent' => -5,
+            'description' => 'نسبة غير صالحة',
+        ]);
+        $negativePercent->assertStatus(422)->assertJsonValidationErrors('supporter_profit_percent');
+    }
+
     public function test_only_admin_can_enable_support_packages_for_a_teacher(): void
     {
         $teacher = $this->createTeacher('university', 'verified');
