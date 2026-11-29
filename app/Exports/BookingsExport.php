@@ -57,7 +57,8 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
             'الجلسات',
             'المستخدمة',
             'الحالة',
-            'التاريخ',
+            'تاريخ الحجز',
+            'تاريخ الدفع',
         ];
     }
 
@@ -76,6 +77,7 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
             $booking->sessions_used,
             self::STATUS_LABELS[$booking->status] ?? $booking->status,
             $booking->created_at?->format('Y-m-d H:i'),
+            $booking->confirmed_at?->format('Y-m-d H:i'),
         ];
     }
 
