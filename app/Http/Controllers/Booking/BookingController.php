@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Booking;
 
+use App\Exports\BookingsExport;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Booking\CreateManualBookingRequest;
 use App\Http\Requests\Booking\DeleteBookingRequest;
@@ -14,10 +15,17 @@ use App\Services\BookingService;
 use App\Services\InvoicePdfService;
 use App\Services\PaymentService;
 use Illuminate\Http\Request;
+use Maatwebsite\Excel\Facades\Excel;
 use RuntimeException;
 
 class BookingController extends Controller
 {
+    /** فلتر تاريخ إنشاء الحجز في القائمة والتصدير (Booking::scopeCreatedBetween) */
+    private const DATE_FILTER_RULES = [
+        'date_from' => ['nullable', 'date_format:Y-m-d'],
+        'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+    ];
+
     public function __construct(
         private readonly BookingService $bookingService,
         private readonly PaymentService $paymentService,
@@ -29,6 +37,8 @@ class BookingController extends Controller
         $this->authorize('viewAny', Booking::class);
         $this->bookingService->expireStalePendingTeacherConfirmations();
         $this->bookingService->expireStalePendingPayments();
+
+        $request->validate(self::DATE_FILTER_RULES);
 
         $user = $request->user();
 
@@ -46,10 +56,24 @@ class BookingController extends Controller
             ->visibleTo($user)
             ->when($request->filled('student_id'), fn ($q) => $q->where('student_id', $request->integer('student_id')))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
+            ->createdBetween($request->input('date_from'), $request->input('date_to'))
             ->latest()
             ->paginate($request->integer('per_page', 20));
 
         return $this->paginate($bookings);
+    }
+
+    /** Excel لصفحة الحجوزات والمدفوعات (الأدمن/المحاسب) بنفس فلتر الحالة والتاريخ */
+    public function export(Request $request)
+    {
+        $this->authorize('export', Booking::class);
+
+        $request->validate([
+            'status' => ['nullable', 'in:'.implode(',', array_keys(BookingsExport::STATUS_LABELS))],
+            ...self::DATE_FILTER_RULES,
+        ]);
+
+        return Excel::download(new BookingsExport($request->only(['status', 'date_from', 'date_to'])), 'bookings.xlsx');
     }
 
     public function show(Request $request, Booking $booking)
