@@ -160,6 +160,21 @@ class TeacherAcademicSupportTest extends TestCase
         $this->getJson("/api/teachers/{$plain->id}/support-packages")->assertOk()->assertJsonCount(0, 'data');
     }
 
+    public function test_supporter_search_filters_by_name(): void
+    {
+        $token = $this->createUniversityStudentToken();
+        $match = AcademicSupporter::create(['user_id' => User::factory()->create(['role' => 'academic_support', 'name' => 'Lina Haddad'])->id]);
+        AcademicSupporter::create(['user_id' => User::factory()->create(['role' => 'academic_support', 'name' => 'Omar Saleh'])->id]);
+
+        $this->withToken($token)->getJson('/api/academic-supporters/search?q=lina')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $match->id);
+
+        // % حرفية لا "أي شيء"
+        $this->withToken($token)->getJson('/api/academic-supporters/search?q=%25')->assertOk()->assertJsonCount(0, 'data');
+    }
+
     private function assertSearchIds(string $token, array $expected): void
     {
         $ids = collect($this->withToken($token)->getJson('/api/academic-supporters/search')->assertOk()->json('data'))->pluck('id')->sort()->values()->all();

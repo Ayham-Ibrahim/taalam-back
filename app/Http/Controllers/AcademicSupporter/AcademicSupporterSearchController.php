@@ -21,6 +21,11 @@ class AcademicSupporterSearchController extends Controller
         $supporters = AcademicSupporter::query()
             ->select(['id', 'user_id', 'teacher_id', 'bio', 'qualification', 'experience_years'])
             ->visibleToStudents()
+            // البحث بالاسم — نافذة "محادثة جديدة" في صفحة المحادثات. % و _ حرفية
+            ->when(trim((string) $request->input('q')) !== '', function ($q) use ($request) {
+                $like = '%'.addcslashes(mb_substr(trim((string) $request->input('q')), 0, 100), '%_\\').'%';
+                $q->whereHas('user', fn ($uq) => $uq->where('name', 'like', $like));
+            })
             ->when($request->filled('subject_id'), function ($q) use ($request) {
                 $q->whereHas('subjects', fn ($sq) => $sq->where('subjects.id', $request->integer('subject_id')));
             })

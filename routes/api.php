@@ -342,7 +342,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('complaints/{complaint}/resolve', [ComplaintController::class, 'resolve']);
     Route::post('complaints/{complaint}/escalate', [ComplaintController::class, 'escalate']);
 
-    // المحادثة بين الطالب والمعلم/الداعم — تُفتح تلقائياً عند التأكيد ولا تُنشأ من هنا
+    // المحادثة بين الطالب والمعلم/الداعم — تُفتح تلقائياً عند التأكيد، أو يبدؤها الطالب مع معلم (teacher_id)
     Route::get('conversations', [ConversationController::class, 'index']);
     Route::post('conversations', [ConversationController::class, 'store']);
     Route::get('conversations/{conversation}', [ConversationController::class, 'show']);

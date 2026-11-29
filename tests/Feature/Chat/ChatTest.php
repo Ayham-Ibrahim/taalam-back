@@ -3,6 +3,7 @@
 namespace Tests\Feature\Chat;
 
 use App\Http\Resources\Chat\MessageResource;
+use App\Models\AcademicSupporter;
 use App\Models\Booking;
 use App\Models\Complaint;
 use App\Models\Conversation;
@@ -255,6 +256,32 @@ class ChatTest extends TestCase
         $this->assertSame(1, Conversation::count());
     }
 
+    public function test_student_starts_a_conversation_with_any_verified_teacher_once(): void
+    {
+        $studentUser = User::factory()->student()->create();
+        Student::create(['user_id' => $studentUser->id, 'education_type' => 'school']);
+        $teacher = Teacher::create(['user_id' => User::factory()->teacher()->create()->id, 'teacher_type' => 'school', 'status' => 'verified']);
+        $token = $this->token($studentUser);
+
+        $id = $this->as($token)->postJson('/api/conversations', ['teacher_id' => $teacher->id])
+            ->assertOk()
+            ->assertJsonPath('data.counterpart.id', $teacher->user_id)
+            ->json('data.id');
+
+        // الضغط مرة ثانية يعيد نفس المحادثة، بلا رسالة نظام
+        $this->as($token)->postJson('/api/conversations', ['teacher_id' => $teacher->id])->assertJsonPath('data.id', $id);
+        $this->assertSame(1, Conversation::count());
+        $this->assertSame(0, Message::count());
+
+        $pending = Teacher::create(['user_id' => User::factory()->teacher()->create()->id, 'teacher_type' => 'school', 'status' => 'pending_verification']);
+        $this->as($token)->postJson('/api/conversations', ['teacher_id' => $pending->id])->assertStatus(422);
+
+        // غير الطالب لا يبدأ محادثة مع معلم
+        $otherTeacher = User::factory()->teacher()->create();
+        $this->as($this->token($otherTeacher))->postJson('/api/conversations', ['teacher_id' => $teacher->id])->assertForbidden();
+        $this->assertSame(1, Conversation::count());
+    }
+
     public function test_report_links_complaint_and_admin_views_everything_with_audit_then_blocks(): void
     {
         [$conversation, $studentUser, $teacherUser] = $this->createConversation();
@@ -320,6 +347,31 @@ class ChatTest extends TestCase
 
         // غير الأدمن لا يحظر
         $this->as($teacherToken)->postJson("/api/admin/conversations/{$conversation->id}/block")->assertForbidden();
+    }
+
+    public function test_university_student_starts_a_conversation_with_an_active_supporter(): void
+    {
+        $studentUser = User::factory()->student()->create();
+        Student::create(['user_id' => $studentUser->id, 'education_type' => 'university']);
+        $supporter = AcademicSupporter::create(['user_id' => User::factory()->create(['role' => 'academic_support'])->id]);
+        $token = $this->token($studentUser);
+
+        $id = $this->as($token)->postJson('/api/conversations', ['academic_supporter_id' => $supporter->id])
+            ->assertOk()
+            ->assertJsonPath('data.counterpart.id', $supporter->user_id)
+            ->json('data.id');
+        $this->as($token)->postJson('/api/conversations', ['academic_supporter_id' => $supporter->id])->assertJsonPath('data.id', $id);
+        $this->assertSame(1, Conversation::count());
+        $this->assertSame(0, Message::count());
+
+        $suspended = AcademicSupporter::create(['user_id' => User::factory()->create(['role' => 'academic_support'])->id, 'status' => 'suspended']);
+        $this->as($token)->postJson('/api/conversations', ['academic_supporter_id' => $suspended->id])->assertStatus(422);
+
+        // قسم الدعم الأكاديمي للطلاب الجامعيين فقط
+        $schoolUser = User::factory()->student()->create();
+        Student::create(['user_id' => $schoolUser->id, 'education_type' => 'school']);
+        $this->as($this->token($schoolUser))->postJson('/api/conversations', ['academic_supporter_id' => $supporter->id])->assertForbidden();
+        $this->assertSame(1, Conversation::count());
     }
 
     public function test_independent_supporter_without_teacher_record_can_chat_and_report(): void
