@@ -19,6 +19,12 @@ class BookingPolicy
             || $user->loadMissing('teacher')->teacher?->id === $booking->teacher_id;
     }
 
+    /** تصدير Excel لكل الحجوزات — الأدمن والمحاسب فقط */
+    public function export(User $user): bool
+    {
+        return $user->isFinance();
+    }
+
     public function create(User $user): bool
     {
         return $user->loadMissing('student')->student !== null;

@@ -267,6 +267,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('courses/{course}/reject', [CourseController::class, 'reject']);
 
     Route::get('bookings', [BookingController::class, 'index']);
+    Route::get('bookings/export', [BookingController::class, 'export']); // قبل bookings/{booking}
     Route::get('bookings/{booking}', [BookingController::class, 'show']);
     Route::post('packages/{package}/bookings/individual', [BookingController::class, 'bookIndividual']);
     Route::post('packages/{package}/bookings/group', [BookingController::class, 'joinGroup']);

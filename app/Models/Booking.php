@@ -173,6 +173,14 @@ class Booking extends Model
                 )));
     }
 
+    /** فلتر "التاريخ" في صفحة الحجوزات والمدفوعات وتصديرها — تاريخ إنشاء الحجز، والحدّان شاملان */
+    public function scopeCreatedBetween(Builder $query, ?string $from, ?string $to): Builder
+    {
+        return $query
+            ->when(filled($from), fn ($q) => $q->whereDate('created_at', '>=', $from))
+            ->when(filled($to), fn ($q) => $q->whereDate('created_at', '<=', $to));
+    }
+
     /**
      * يحصر الاستعلام بما يحق للمستخدم رؤيته حسب دوره — الأدمن يرى الكل، المعلم
      * حجوزات طلابه، الطالب حجوزاته فقط. مركزي كي لا يتكرر منطق الأدوار في كل Controller.
