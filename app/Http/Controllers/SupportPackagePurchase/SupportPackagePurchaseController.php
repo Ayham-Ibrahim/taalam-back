@@ -38,6 +38,49 @@ class SupportPackagePurchaseController extends Controller
         return $this->paginate($purchases);
     }
 
+    /**
+     * اشتراكات الدعم الأكاديمي لصفحة "الحجوزات والمدفوعات" (الأدمن والمحاسب) بنفس شكل صفوف
+     * الحجوزات وفلاترها (الحالة وتاريخ الإنشاء)، لتُعرض معها بجدول واحد.
+     */
+    public function finance(Request $request)
+    {
+        $this->authorize('viewFinance', SupportPackagePurchase::class);
+        $this->purchaseService->expireStalePendingPurchases();
+
+        $request->validate([
+            'status' => ['nullable', 'string'],
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+        ]);
+
+        $purchases = SupportPackagePurchase::query()
+            ->with([
+                'student.user:id,name',
+                'academicSupporter' => fn ($q) => $q->withTrashed()->with('user:id,name'),
+                'supportPackage' => fn ($q) => $q->withTrashed(),
+            ])
+            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
+            ->createdBetween($request->input('date_from'), $request->input('date_to'))
+            ->latest()
+            ->paginate($request->integer('per_page', 20))
+            ->through(fn (SupportPackagePurchase $purchase) => [
+                'id' => $purchase->id,
+                'reference' => InvoicePdfService::supportPackagePurchaseReference($purchase),
+                'student_name' => $purchase->student?->user?->name,
+                'supporter_name' => $purchase->academicSupporter?->user?->name,
+                'package_title' => $purchase->supportPackage?->title,
+                'amount_paid' => round((float) $purchase->amount, 2),
+                'supporter_amount' => round($purchase->supporterAmount(), 2),
+                'platform_amount' => round((float) $purchase->amount - $purchase->supporterAmount(), 2),
+                'currency' => $purchase->currency,
+                'status' => $purchase->status,
+                'created_at' => $purchase->created_at,
+                'confirmed_at' => $purchase->confirmed_at,
+            ]);
+
+        return $this->paginate($purchases);
+    }
+
     public function show(Request $request, SupportPackagePurchase $supportPackagePurchase)
     {
         $this->authorize('view', $supportPackagePurchase);

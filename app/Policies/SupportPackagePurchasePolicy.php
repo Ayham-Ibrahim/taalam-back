@@ -14,6 +14,12 @@ class SupportPackagePurchasePolicy
             || $user->loadMissing('academicSupporter')->academicSupporter !== null;
     }
 
+    /** صفحة "الحجوزات والمدفوعات" المالية (الأدمن والمحاسب) — كل الاشتراكات بلا حصر بداعم أو طالب */
+    public function viewFinance(User $user): bool
+    {
+        return $user->isFinance();
+    }
+
     public function view(User $user, SupportPackagePurchase $purchase): bool
     {
         return $user->isAdmin()

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -60,5 +61,22 @@ class SupportPackagePurchase extends Model
     public function payments()
     {
         return $this->hasMany(Payment::class);
+    }
+
+    /** نظير Booking::scopeCreatedBetween — تاريخ إنشاء الاشتراك (الحجز)، والحدّان شاملان */
+    public function scopeCreatedBetween(Builder $query, ?string $from, ?string $to): Builder
+    {
+        return $query
+            ->when(filled($from), fn ($q) => $q->whereDate('created_at', '>=', $from))
+            ->when(filled($to), fn ($q) => $q->whereDate('created_at', '<=', $to));
+    }
+
+    /**
+     * مستحق الداعم = teacher_price للباقة، ثابت لا يتأثر بالكوبون (نفس حساب
+     * AcademicSupportFinanceReportService) — يتطلب تحميل supportPackage مع المحذوفين ناعماً.
+     */
+    public function supporterAmount(): float
+    {
+        return (float) ($this->supportPackage?->teacher_price ?? 0);
     }
 }
