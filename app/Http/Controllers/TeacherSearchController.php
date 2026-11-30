@@ -23,7 +23,7 @@ class TeacherSearchController extends Controller
         $filters = $request->validated();
 
         $teachers = Teacher::query()
-            ->select(['id', 'user_id', 'teacher_type', 'bio', 'city', 'qualification', 'experience_years', 'rating_avg', 'reviews_count', 'ranking_score', 'profile_completeness'])
+            ->select(['id', 'user_id', 'slug', 'teacher_type', 'bio', 'city', 'qualification', 'experience_years', 'rating_avg', 'reviews_count', 'ranking_score', 'profile_completeness'])
             ->where('status', 'verified')
             ->when($filters['teacher_type'] ?? null, function ($q, $type) {
                 if ($type !== 'training_center') {

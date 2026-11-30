@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 
 class Teacher extends Model
 {
@@ -55,6 +56,51 @@ class Teacher extends Model
         'no_show_count',
         'ranking_score',
     ];
+
+    protected static function booted(): void
+    {
+        // يُولَّد مرة واحدة عند الإنشاء ولا يتغيّر بتعديل الاسم — كي لا تنكسر الروابط المنشورة
+        static::creating(function (Teacher $teacher) {
+            if (! $teacher->slug) {
+                $user = User::find($teacher->user_id);
+                $teacher->slug = static::generateSlug($teacher->display_name_en ?: $user?->name);
+            }
+        });
+    }
+
+    /**
+     * slug فريد من الاسم (يُحوَّل العربي لحروف لاتينية)، مع -2، -3... عند التكرار.
+     * لا يكون رقماً خالصاً أبداً كي لا يلتبس بالمعرّف في resolveRouteBinding.
+     */
+    public static function generateSlug(?string $name): string
+    {
+        $base = Str::limit(Str::slug((string) $name), 50, '');
+        $base = trim($base, '-');
+        // كلمات تتعارض مع مسارات ثابتة مثل GET teachers/search و teachers/export في routes/api.php
+        $reserved = ['search', 'export', 'import', 'create-account', 'accept-invitation'];
+        if ($base === '' || ctype_digit($base) || in_array($base, $reserved, true)) {
+            $base = 'teacher'.($base !== '' ? '-'.$base : '');
+        }
+
+        $slug = $base;
+        for ($i = 2; static::withTrashed()->where('slug', $slug)->exists(); $i++) {
+            $slug = "{$base}-{$i}";
+        }
+
+        return $slug;
+    }
+
+    /** المسارات تقبل الـ slug (الروابط العامة) أو المعرّف الرقمي (لوحات التحكم والروابط القديمة) */
+    public function resolveRouteBinding($value, $field = null)
+    {
+        if ($field !== null) {
+            return parent::resolveRouteBinding($value, $field);
+        }
+
+        return ctype_digit((string) $value)
+            ? $this->whereKey($value)->first()
+            : $this->where('slug', $value)->first();
+    }
 
     protected function casts(): array
     {

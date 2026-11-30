@@ -15,6 +15,7 @@ class PublicTeacherResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'slug' => $this->slug,
             'teacher_type' => $this->teacher_type,
             'status' => $this->status,
             'display_name_en' => $this->display_name_en,
