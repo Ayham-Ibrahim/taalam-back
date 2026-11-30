@@ -34,7 +34,7 @@ class CampaignPackageController extends Controller
             ->campaignAudience()
             ->bookable()
             ->whereHas('teacher', fn ($q) => $q->where('status', 'verified'))
-            ->with(['subject:id,name_ar', 'curricula:id,name_ar', 'stages', 'schedules', 'teacher:id,user_id', 'teacher.user:id,name,avatar_path'])
+            ->with(['subject:id,name_ar', 'curricula:id,name_ar', 'stages', 'schedules', 'teacher:id,user_id,slug', 'teacher.user:id,name,avatar_path'])
             ->latest()
             ->get();
 
@@ -46,6 +46,7 @@ class CampaignPackageController extends Controller
                 ...(new StudentPackageResource($package))->resolve($request),
                 'teacher' => [
                     'id' => $package->teacher->id,
+                    'slug' => $package->teacher->slug,
                     'name' => $package->teacher->user?->name,
                     'avatar_path' => $package->teacher->user?->avatar_path,
                 ],

@@ -24,6 +24,7 @@ class FavoriteResource extends JsonResource
                 'type' => 'teacher',
                 'teacher' => [
                     'id' => $target->id,
+                    'slug' => $target->slug,
                     'name' => $target->user?->name,
                     'avatar' => $target->user?->avatar_path,
                     'teacherType' => $target->teacher_type,
@@ -45,6 +46,7 @@ class FavoriteResource extends JsonResource
                     'title' => $target->title,
                     // يحتاجها الفرونت للربط بصفحة ملف المركز — الدورة لا تملك صفحة تفصيل مستقلة، تُعرض ضمن ملف المركز فقط
                     'teacherId' => $target->teacher_id,
+                    'teacherSlug' => $target->teacher?->slug,
                     'providerName' => $target->teacher?->user?->name,
                     'providerAvatar' => $target->teacher?->user?->avatar_path,
                     'subject' => $target->subject?->name_ar,
