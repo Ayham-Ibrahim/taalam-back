@@ -70,6 +70,8 @@ class ClassSessionResource extends JsonResource
                 fn () => (bool) $this->has_makeup,
             ),
             'recording_url' => $this->recording_url,
+            // تقارير الجلسة PDF من BBB (واحد لكل مرة فُتحت فيها غرفتها) — للأدمن فقط
+            'bbb_report_urls' => $this->when($isAdmin, fn () => $this->bbb_report_urls ?? []),
             'has_pending_reschedule_request' => (bool) $pendingRescheduleRequest,
             'pending_reschedule_request_status' => $pendingRescheduleRequest?->status,
             'pending_reschedule_request_created_at' => $pendingRescheduleRequest?->created_at,

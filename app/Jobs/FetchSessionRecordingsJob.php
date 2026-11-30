@@ -21,5 +21,7 @@ class FetchSessionRecordingsJob implements ShouldQueue
     public function handle(SessionService $sessionService): void
     {
         $sessionService->fetchAvailableRecordings();
+        // تقرير الجلسة PDF يُولَّد مع معالجة التسجيل نفسها على BBB
+        $sessionService->fetchAvailableReports();
     }
 }

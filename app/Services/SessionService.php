@@ -828,4 +828,37 @@ class SessionService
 
         return $updated;
     }
+
+    /** BBB يقبل عدة meetingID في getRecordings، لكن رابط GET طويل جداً يُرفض — دفعات */
+    private const REPORT_LOOKUP_CHUNK = 50;
+
+    /**
+     * روابط تقرير الجلسة PDF (BigBlueButtonService::getReportPdfUrls) للجلسات المنتهية بلا تقرير بعد.
+     * يُولَّد التقرير مع معالجة التسجيل على BBB، فيُستقصى دورياً ضمن نافذة البحث كالتسجيل
+     * (fetchAvailableRecordings)، وبلا نافذة لجلب تقارير الجلسات القديمة (sessions:fetch-bbb-reports).
+     */
+    public function fetchAvailableReports(bool $withinLookupWindow = true): int
+    {
+        $windowDays = (int) $this->settings->get('recording_lookup_window_days', 14);
+        $updated = 0;
+
+        ClassSession::query()
+            ->whereNotNull('bbb_meeting_id')
+            ->whereNull('bbb_report_urls')
+            ->whereRaw('DATE_ADD(scheduled_at, INTERVAL duration_min MINUTE) <= ?', [now()])
+            ->when($withinLookupWindow, fn ($q) => $q->where('scheduled_at', '>=', now()->subDays($windowDays)))
+            ->select(['id', 'bbb_meeting_id'])
+            ->chunkById(self::REPORT_LOOKUP_CHUNK, function ($sessions) use (&$updated) {
+                $reports = $this->bbb->getReportPdfUrls($sessions->pluck('bbb_meeting_id')->all());
+
+                foreach ($sessions as $session) {
+                    if (! empty($reports[$session->bbb_meeting_id])) {
+                        $session->update(['bbb_report_urls' => $reports[$session->bbb_meeting_id]]);
+                        $updated++;
+                    }
+                }
+            });
+
+        return $updated;
+    }
 }

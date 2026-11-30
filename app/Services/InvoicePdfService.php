@@ -6,6 +6,8 @@ use App\Models\Booking;
 use App\Models\Enrollment;
 use App\Models\Payout;
 use App\Models\PayoutItem;
+use App\Models\SupporterPayout;
+use App\Models\SupporterPayoutItem;
 use App\Models\SupportPackagePurchase;
 use Mpdf\Mpdf;
 use Mpdf\Output\Destination;
@@ -140,6 +142,49 @@ class InvoicePdfService
             'netAmount' => (float) $payout->net_amount,
             'currency' => $payout->currency,
             'statusLabel' => $this->payoutStatusLabel($payout->status),        ], 'invoices.payout-pdf');
+    }
+
+    /** كشف مستحقات داعم أكاديمي — نفس قالب كشف المعلم، بسطر لكل اشتراك باقة دعم */
+    public function forSupporterPayout(SupporterPayout $payout): string
+    {
+        $payout->loadMissing([
+            'supporter.user',
+            'items.purchase.student.user',
+            'items.purchase.supportPackage' => fn ($q) => $q->withTrashed(),
+        ]);
+
+        $items = $payout->items
+            ->sortBy(fn (SupporterPayoutItem $item) => [$item->purchase?->confirmed_at?->getTimestamp() ?? 0, $item->id])
+            ->map(function (SupporterPayoutItem $item) {
+                $purchase = $item->purchase;
+                $student = $purchase?->student?->user?->name;
+
+                return [
+                    'date' => $purchase?->confirmed_at?->format('Y-m-d') ?? '—',
+                    'title' => trim(($purchase?->supportPackage?->title ?? '—').($student ? " — {$student}" : '')),
+                    'amount' => (float) $item->amount,
+                ];
+            })
+            ->values();
+
+        return $this->render([
+            'payoutId' => 'SUP-'.$payout->id,
+            'teacherName' => $payout->supporter?->user?->name,
+            'payeeLabel' => 'الداعم الأكاديمي',
+            'dateHeader' => 'تاريخ الدفع',
+            'titleHeader' => 'الباقة — الطالب',
+            'countLabel' => 'عدد الاشتراكات',
+            'periodStart' => $payout->period_start->format('Y-m-d'),
+            'periodEnd' => $payout->period_end->format('Y-m-d'),
+            'issueDate' => ($payout->paid_at ?? $payout->created_at)->format('Y-m-d'),
+            'sessionsCount' => $payout->purchases_count,
+            'items' => $items,
+            'grossAmount' => (float) $payout->gross_amount,
+            'deductions' => 0.0,
+            'netAmount' => (float) $payout->net_amount,
+            'currency' => $payout->currency,
+            'statusLabel' => $this->payoutStatusLabel($payout->status),
+        ], 'invoices.payout-pdf');
     }
 
     private function payoutStatusLabel(string $status): string

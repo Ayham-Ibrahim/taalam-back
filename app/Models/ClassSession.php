@@ -24,6 +24,7 @@ class ClassSession extends Model
         'join_url_teacher',
         'reminder_sent_at',
         'recording_url',
+        'bbb_report_urls',
         'status',
         'attendance_outcome',
         'teacher_payout_percent',
@@ -49,6 +50,8 @@ class ClassSession extends Model
         'teacher_compensation_percent',
         // رمز رابط تقييم الجودة — يُعرض صراحةً عبر ClassSessionResource لمن يحق له فقط
         'quality_rating_token',
+        // تقرير BBB (أسماء ومدد حضور ومشاركة كل المشاركين) — للأدمن فقط عبر ClassSessionResource
+        'bbb_report_urls',
     ];
 
     /** دخل المعلم وطالب واحد على الأقل — مستحق كامل */
@@ -78,6 +81,7 @@ class ClassSession extends Model
             'ended_at' => 'datetime',
             'reminder_sent_at' => 'datetime',
             'is_makeup' => 'boolean',
+            'bbb_report_urls' => 'array',
         ];
     }
 

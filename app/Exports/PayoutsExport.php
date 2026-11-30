@@ -10,13 +10,14 @@ use Maatwebsite\Excel\Concerns\WithEvents;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\WithStrictNullComparison;
+use Maatwebsite\Excel\Concerns\WithTitle;
 
 /**
  * أول ميزة تصدير Excel في المشروع (maatwebsite/excel كان يُستخدم للاستيراد
  * فقط سابقاً — StudentsImport/TeachersImport). FromQuery لا FromCollection
  * عمداً كي لا يُحمَّل كل جدول payouts في الذاكرة دفعة واحدة على حساب طويل.
  */
-class PayoutsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadings, WithMapping, WithStrictNullComparison
+class PayoutsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadings, WithMapping, WithStrictNullComparison, WithTitle
 {
     use ArabicSheetStyling;
 
@@ -35,6 +36,11 @@ class PayoutsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadin
             ->when(! empty($this->filters['teacher_id']), fn ($q) => $q->where('teacher_id', $this->filters['teacher_id']))
             ->when(! empty($this->filters['month']), fn ($q) => $q->overlappingMonth($this->filters['month']))
             ->latest();
+    }
+
+    public function title(): string
+    {
+        return 'مستحقات المعلمين والمراكز';
     }
 
     public function headings(): array

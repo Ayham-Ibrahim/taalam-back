@@ -175,6 +175,27 @@ class EmployeePayrollTest extends TestCase
     }
 
     /** كل كشف يُحوَّل للدرهم بسعر شهره، والتقرير يجمع بالدرهم فقط */
+    /** بند قديم بعملة راتب الموظف (قبل التحويل للدرهم) يبقى بقيمته، والجديد بالدرهم يُجمع معه */
+    public function test_old_adjustments_keep_the_salary_currency_while_new_ones_are_in_aed(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $usd = Employee::create(['name' => 'محمد', 'base_salary' => 300, 'currency' => 'USD']);
+        $this->actingAs($admin)->postJson('/api/payroll/generate', ['month' => '2026-10', 'rates' => ['USD' => 3.5]])->assertStatus(201);
+
+        $usd->adjustments()->create(['month' => '2026-10', 'type' => 'bonus', 'amount' => 10, 'currency' => 'USD']);
+        $this->actingAs($admin)->postJson("/api/employees/{$usd->id}/adjustments", ['month' => '2026-10', 'type' => 'deduction', 'amount' => 7])
+            ->assertStatus(201)
+            ->assertJsonPath('data.currency', 'AED');
+
+        $salary = EmployeeSalary::where('employee_id', $usd->id)->firstOrFail();
+        $this->assertEquals(10.0, (float) $salary->bonuses_total);
+        $this->assertEquals(35.0, (float) $salary->bonuses_total_aed);
+        $this->assertEquals(2.0, (float) $salary->deductions_total);
+        $this->assertEquals(7.0, (float) $salary->deductions_total_aed);
+        $this->assertEquals(308.0, (float) $salary->net_amount);
+        $this->assertEquals(1078.0, (float) $salary->net_amount_aed);
+    }
+
     public function test_foreign_currency_salaries_are_converted_to_aed_with_the_month_rate(): void
     {
         $admin = User::factory()->admin()->create();
@@ -193,15 +214,17 @@ class EmployeePayrollTest extends TestCase
             ->assertStatus(201)
             ->assertJsonPath('data.created', 3);
 
+        // البونص بالدرهم: 20 درهماً تدخل الصافي بالدرهم كما هي، وبالدولار بسعر الشهر (20 / 3.6725 = 5.45)
         $this->actingAs($admin)->postJson("/api/employees/{$usd->id}/adjustments", ['month' => '2026-10', 'amount' => 20]);
 
         $salary = EmployeeSalary::where('employee_id', $usd->id)->firstOrFail();
-        $this->assertEquals(320.0, (float) $salary->net_amount);
-        $this->assertEquals(1175.2, (float) $salary->net_amount_aed);
+        $this->assertEquals(305.45, (float) $salary->net_amount);
+        $this->assertEquals(20.0, (float) $salary->bonuses_total_aed);
+        $this->assertEquals(1121.75, (float) $salary->net_amount_aed);
 
         $this->actingAs($admin)->getJson('/api/payroll/report?from=2026-10&to=2026-10')
             ->assertStatus(200)
-            ->assertJsonPath('data.summary.netTotal', 1175.2 + 735 + 2000)
+            ->assertJsonPath('data.summary.netTotal', 1121.75 + 735 + 2000)
             ->assertJsonPath('data.months.0.rates.USD', 3.6725);
 
         // تغيير سعر الشهر يعيد حساب الكشوف غير المدفوعة
@@ -221,7 +244,7 @@ class EmployeePayrollTest extends TestCase
         $this->actingAs($admin)->getJson('/api/payroll/rates?month=2026-10')
             ->assertJsonPath('data.locked', true)
             ->assertJsonPath('data.rates.EGP.rate', 0.07);
-        $this->assertEquals(1175.2, (float) $salary->fresh()->net_amount_aed);
+        $this->assertEquals(1121.75, (float) $salary->fresh()->net_amount_aed);
 
         // الشهر التالي بلا أسعار يأخذ آخر سعر محفوظ ويثبّته له
         $this->actingAs($admin)->postJson('/api/payroll/generate', ['month' => '2026-11'])->assertStatus(201);
