@@ -10,9 +10,10 @@ use Maatwebsite\Excel\Concerns\WithEvents;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\WithStrictNullComparison;
+use Maatwebsite\Excel\Concerns\WithTitle;
 
 /** صفحة "الحجوزات والمدفوعات" (الأدمن/المحاسب) كما هي بنفس فلتر الحالة والتاريخ — بلا ترقيم صفحات */
-class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadings, WithMapping, WithStrictNullComparison
+class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadings, WithMapping, WithStrictNullComparison, WithTitle
 {
     use ArabicSheetStyling;
 
@@ -27,6 +28,11 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
     ];
 
     public function __construct(private readonly array $filters = []) {}
+
+    public function title(): string
+    {
+        return 'الحصص';
+    }
 
     public function query()
     {

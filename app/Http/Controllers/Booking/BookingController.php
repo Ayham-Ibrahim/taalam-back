@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Booking;
 
 use App\Exports\BookingsExport;
+use App\Exports\FinanceBookingsExport;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Booking\CreateManualBookingRequest;
 use App\Http\Requests\Booking\DeleteBookingRequest;
@@ -63,7 +64,7 @@ class BookingController extends Controller
         return $this->paginate($bookings);
     }
 
-    /** Excel لصفحة الحجوزات والمدفوعات (الأدمن/المحاسب) بنفس فلتر الحالة والتاريخ */
+    /** Excel لصفحة الحجوزات والمدفوعات (الأدمن/المحاسب) بنفس فلتر الحالة والتاريخ — ورقة للحصص وورقة للدعم الأكاديمي */
     public function export(Request $request)
     {
         $this->authorize('export', Booking::class);
@@ -73,7 +74,7 @@ class BookingController extends Controller
             ...self::DATE_FILTER_RULES,
         ]);
 
-        return Excel::download(new BookingsExport($request->only(['status', 'date_from', 'date_to'])), 'bookings.xlsx');
+        return Excel::download(new FinanceBookingsExport($request->only(['status', 'date_from', 'date_to'])), 'bookings.xlsx');
     }
 
     public function show(Request $request, Booking $booking)

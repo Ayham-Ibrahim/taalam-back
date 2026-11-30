@@ -207,6 +207,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('academic-supporters/{academicSupporter}', [AcademicSupporterSearchController::class, 'show']);
 
     Route::get('support-package-purchases', [SupportPackagePurchaseController::class, 'index']);
+    Route::get('support-package-purchases/finance', [SupportPackagePurchaseController::class, 'finance']); // قبل support-package-purchases/{id}
     Route::get('support-package-purchases/{supportPackagePurchase}', [SupportPackagePurchaseController::class, 'show']);
     Route::post('support-packages/{supportPackage}/purchases', [SupportPackagePurchaseController::class, 'store']);
     Route::post('support-package-purchases/{supportPackagePurchase}/checkout', [SupportPackagePurchaseController::class, 'checkout']);
