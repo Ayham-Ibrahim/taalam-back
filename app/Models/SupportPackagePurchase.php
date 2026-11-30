@@ -63,6 +63,12 @@ class SupportPackagePurchase extends Model
         return $this->hasMany(Payment::class);
     }
 
+    /** بند كشف مستحقات الداعم الذي صُرف فيه هذا الاشتراك — null: لم يُصرف بعد */
+    public function supporterPayoutItem()
+    {
+        return $this->hasOne(SupporterPayoutItem::class);
+    }
+
     /** نظير Booking::scopeCreatedBetween — تاريخ إنشاء الاشتراك (الحجز)، والحدّان شاملان */
     public function scopeCreatedBetween(Builder $query, ?string $from, ?string $to): Builder
     {

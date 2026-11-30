@@ -1,14 +1,15 @@
 <?php
 
+use App\Http\Controllers\AcademicSupporter\AcademicSupporterController;
+use App\Http\Controllers\AcademicSupporter\AcademicSupporterGalleryItemController;
+use App\Http\Controllers\AcademicSupporter\AcademicSupporterSearchController;
+use App\Http\Controllers\Accountant\AccountantController;
 use App\Http\Controllers\Admin\AdminConversationController;
 use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\ImportBatchController;
 use App\Http\Controllers\Admin\NotificationLogController;
 use App\Http\Controllers\Admin\SettingsController;
-use App\Http\Controllers\AcademicSupporter\AcademicSupporterController;
-use App\Http\Controllers\AcademicSupporter\AcademicSupporterGalleryItemController;
-use App\Http\Controllers\AcademicSupporter\AcademicSupporterSearchController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\Booking\BookingController;
 use App\Http\Controllers\Booking\EnrollmentController;
@@ -21,6 +22,8 @@ use App\Http\Controllers\Coupon\CouponController;
 use App\Http\Controllers\Coupon\MultiPackageCouponController;
 use App\Http\Controllers\Coupon\SupportPackageCouponController;
 use App\Http\Controllers\Course\CourseController;
+use App\Http\Controllers\Employee\EmployeeController;
+use App\Http\Controllers\Employee\EmployeePayrollController;
 use App\Http\Controllers\FavoriteController;
 use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\MetaController;
@@ -28,8 +31,8 @@ use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\Package\AvailabilityController;
 use App\Http\Controllers\Package\CampaignPackageController;
 use App\Http\Controllers\Package\PackageController;
-use App\Http\Controllers\SupportPackage\SupportPackageController;
 use App\Http\Controllers\Payment\PaymentWebhookController;
+use App\Http\Controllers\Payout\FinancePayoutController;
 use App\Http\Controllers\Payout\PayoutController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Report\AcademicSupportFinanceReportController;
@@ -40,22 +43,21 @@ use App\Http\Controllers\Report\TeacherSessionsReportController;
 use App\Http\Controllers\Reschedule\RescheduleRequestController;
 use App\Http\Controllers\Review\ReviewController;
 use App\Http\Controllers\Session\ClassSessionController;
-use App\Http\Controllers\Session\SessionQualityRatingController;
-use App\Http\Controllers\Session\SessionAttendanceController;
-use App\Http\Controllers\Session\SessionAttachmentController;
 use App\Http\Controllers\Session\PendingActionsController;
+use App\Http\Controllers\Session\SessionAttachmentController;
+use App\Http\Controllers\Session\SessionAttendanceController;
+use App\Http\Controllers\Session\SessionQualityRatingController;
 use App\Http\Controllers\Student\SiblingController;
 use App\Http\Controllers\Student\StudentController;
 use App\Http\Controllers\Student\StudentImportController;
+use App\Http\Controllers\SupporterPayout\SupporterPayoutController;
+use App\Http\Controllers\SupportPackage\SupportPackageController;
 use App\Http\Controllers\SupportPackagePurchase\SupportPackagePurchaseController;
 use App\Http\Controllers\TaxonomyController;
 use App\Http\Controllers\Teacher\BadgeController;
-use App\Http\Controllers\Teacher\TeacherAvailabilityTimeController;
 use App\Http\Controllers\Teacher\TeacherAcademicSupportController;
+use App\Http\Controllers\Teacher\TeacherAvailabilityTimeController;
 use App\Http\Controllers\Teacher\TeacherController;
-use App\Http\Controllers\Accountant\AccountantController;
-use App\Http\Controllers\Employee\EmployeeController;
-use App\Http\Controllers\Employee\EmployeePayrollController;
 use App\Http\Controllers\Teacher\TeacherExperienceController;
 use App\Http\Controllers\Teacher\TeacherFaqController;
 use App\Http\Controllers\Teacher\TeacherImportController;
@@ -373,6 +375,18 @@ Route::middleware('auth:sanctum')->group(function () {
     // كان يُنتج كشوفاً متداخلة ومتكررة لنفس المعلم بفترات مختلفة.
     Route::post('payouts/generate', [PayoutController::class, 'generate']);
     Route::post('payouts/{payout}/mark-paid', [PayoutController::class, 'markPaid']);
+
+    // زر التوليد الموحّد في صفحة المستحقات المالية: المعلمون + الداعمون + رواتب شهر — FinancePayoutService
+    Route::post('finance/payouts/generate', [FinancePayoutController::class, 'generate']);
+    // التصدير الشامل: ملف بثلاث أوراق (المعلمون، الداعمون، الرواتب) بفلاتر الصفحة المشتركة
+    Route::get('finance/payouts/export', [FinancePayoutController::class, 'export']);
+
+    // كشوف مستحقات الداعمين الأكاديميين (الأدمن والمحاسب) — export قبل {supporterPayout} لنفس السبب أعلاه
+    Route::get('supporter-payouts/export', [SupporterPayoutController::class, 'export']);
+    Route::get('supporter-payouts', [SupporterPayoutController::class, 'index']);
+    Route::get('supporter-payouts/{supporterPayout}', [SupporterPayoutController::class, 'show']);
+    Route::get('supporter-payouts/{supporterPayout}/invoice', [SupporterPayoutController::class, 'downloadInvoice']);
+    Route::post('supporter-payouts/{supporterPayout}/mark-paid', [SupporterPayoutController::class, 'markPaid']);
 
     // الموظفون الإداريون ورواتبهم الشهرية (الأدمن والمحاسب — EmployeePolicy). المسارات الحرفية
     // (report/export/generate) قبل payroll/{salary} لنفس سبب payouts/export أعلاه.

@@ -15,6 +15,7 @@ class EmployeeAdjustmentResource extends JsonResource
             'month' => $this->month,
             'type' => $this->type,
             'amount' => (float) $this->amount,
+            'currency' => $this->currency,
             'reason' => $this->reason,
             'createdBy' => $this->whenLoaded('creator', fn () => $this->creator?->name),
             'createdAt' => optional($this->created_at)->toDateTimeString(),

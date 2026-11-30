@@ -69,7 +69,8 @@ class EmployeePayrollService
         $this->ensureMonthOpen($employee, $data['month']);
 
         $adjustment = DB::transaction(function () use ($employee, $data, $by) {
-            $adjustment = $employee->adjustments()->create([...$data, 'created_by' => $by->id]);
+            // البونص والخصم بالدرهم دائماً — يُحوَّلان لعملة راتب الموظف بسعر الشهر في recalculate
+            $adjustment = $employee->adjustments()->create([...$data, 'currency' => Employee::BASE_CURRENCY, 'created_by' => $by->id]);
             $this->recalculate($employee, $data['month']);
 
             return $adjustment;
@@ -284,20 +285,32 @@ class EmployeePayrollService
             return;
         }
 
-        $totals = EmployeeAdjustment::where('employee_id', $employee->id)->where('month', $month)
-            ->selectRaw("COALESCE(SUM(CASE WHEN type = 'bonus' THEN amount END), 0) AS bonuses")
-            ->selectRaw("COALESCE(SUM(CASE WHEN type = 'deduction' THEN amount END), 0) AS deductions")
-            ->first();
-
         $base = (float) $employee->base_salary;
-        $bonuses = (float) $totals->bonuses;
-        $deductions = (float) $totals->deductions;
         $rate = $this->rateFor($month, $employee->currency);
+
+        // كل بند بعملته (الجديد بالدرهم، والقديم بعملة الراتب وقتها): يُحسب مقابله بالدرهم بسعر الشهر،
+        // ثم بعملة راتب الموظف — فالبونص المُدخل بالدرهم يدخل الصافي بالدرهم كما هو دون تقريب مزدوج
+        $totals = ['bonus' => [0.0, 0.0], 'deduction' => [0.0, 0.0]];
+
+        EmployeeAdjustment::where('employee_id', $employee->id)->where('month', $month)
+            ->selectRaw('type, currency, SUM(amount) AS total')
+            ->groupBy('type', 'currency')
+            ->get()
+            ->each(function ($row) use (&$totals, $employee, $month, $rate) {
+                $amount = (float) $row->total;
+                $aed = $row->currency === Employee::BASE_CURRENCY ? $amount : $amount * $this->rateFor($month, $row->currency);
+
+                $totals[$row->type][0] += $row->currency === $employee->currency ? $amount : $aed / $rate;
+                $totals[$row->type][1] += $aed;
+            });
+
+        $bonuses = round($totals['bonus'][0], 2);
+        $deductions = round($totals['deduction'][0], 2);
 
         // الصافي بالدرهم = مجموع مكوناته المقرّبة، كي تتطابق أعمدة الكشف عند جمعها
         $baseAed = round($base * $rate, 2);
-        $bonusesAed = round($bonuses * $rate, 2);
-        $deductionsAed = round($deductions * $rate, 2);
+        $bonusesAed = round($totals['bonus'][1], 2);
+        $deductionsAed = round($totals['deduction'][1], 2);
 
         $salary->update([
             'base_salary' => $base,

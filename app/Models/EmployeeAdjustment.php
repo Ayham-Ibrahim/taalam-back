@@ -4,18 +4,26 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
-/** بونص أو خصم لموظف في شهر (YYYY-MM) — يدخل في كشف راتب ذلك الشهر */
+/**
+ * بونص أو خصم لموظف في شهر (YYYY-MM) — يدخل في كشف راتب ذلك الشهر. يُدخل بالدرهم دائماً؛ currency
+ * عملة المبلغ: AED للجديد، وعملة راتب الموظف للبنود القديمة قبل التحويل للدرهم.
+ */
 class EmployeeAdjustment extends Model
 {
     public const TYPE_BONUS = 'bonus';
 
     public const TYPE_DEDUCTION = 'deduction';
 
+    protected $attributes = [
+        'currency' => Employee::BASE_CURRENCY,
+    ];
+
     protected $fillable = [
         'employee_id',
         'month',
         'type',
         'amount',
+        'currency',
         'reason',
         'created_by',
     ];

@@ -130,7 +130,7 @@
     <table class="meta-table">
         <tr>
             <td>
-                <h3>المعلم</h3>
+                <h3>{{ $payeeLabel ?? 'المعلم' }}</h3>
                 <p>{{ $teacherName ?? '—' }}</p>
                 <p>الفترة: {{ $periodStart }} — {{ $periodEnd }}</p>
             </td>
@@ -147,8 +147,8 @@
     <table class="items">
         <thead>
             <tr>
-                <th>تاريخ الجلسة</th>
-                <th>الباقة / الدورة</th>
+                <th>{{ $dateHeader ?? 'تاريخ الجلسة' }}</th>
+                <th>{{ $titleHeader ?? 'الباقة / الدورة' }}</th>
                 <th>المبلغ</th>
             </tr>
         </thead>
@@ -165,7 +165,7 @@
 
     <table class="totals">
         <tr>
-            <td class="label">عدد الجلسات</td>
+            <td class="label">{{ $countLabel ?? 'عدد الجلسات' }}</td>
             <td class="value">{{ $sessionsCount }}</td>
         </tr>
         <tr>
