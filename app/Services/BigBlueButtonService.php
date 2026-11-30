@@ -251,6 +251,59 @@ class BigBlueButtonService
     }
 
     /**
+     * روابط تقرير الجلسة PDF (Learning Analytics) لكل meetingID — تنسيق report_pdf يضيفه
+     * مشغّل خادم BBB (riadvice) لكل تسجيل منشور. للجلسة الواحدة أكثر من تسجيل إن أُعيد
+     * إنشاء غرفتها (لكل مرة internal meeting مستقل وتقرير مستقل)، فالقيمة قائمة مرتّبة
+     * زمنياً. meetingID غائب = لا تقرير جاهز بعد. الملف عام برابطه (لا يحتاج توقيعاً).
+     *
+     * @return array<string, list<string>>
+     */
+    public function getReportPdfUrls(array $meetingIds): array
+    {
+        if (! $this->isConfigured() || empty($meetingIds)) {
+            return [];
+        }
+
+        try {
+            $response = Http::timeout(15)->get($this->signedUrl('getRecordings', [
+                'meetingID' => implode(',', $meetingIds),
+            ]));
+
+            $xml = $response->ok() ? @simplexml_load_string($response->body()) : null;
+
+            if ($xml === false || $xml === null || (string) $xml->returncode !== 'SUCCESS') {
+                return [];
+            }
+
+            $reports = [];
+
+            foreach ($xml->recordings->recording as $recording) {
+                $meetingId = (string) $recording->meetingID;
+
+                if ((string) $recording->published !== 'true' || $meetingId === '') {
+                    continue;
+                }
+
+                foreach ($recording->playback->format as $format) {
+                    if ((string) $format->type === 'report_pdf' && (string) $format->url !== '') {
+                        $reports[$meetingId][(int) $recording->startTime] = (string) $format->url;
+                    }
+                }
+            }
+
+            return array_map(function (array $urls) {
+                ksort($urls);
+
+                return array_values($urls);
+            }, $reports);
+        } catch (Throwable $e) {
+            Log::warning('bbb.get_report_pdfs_exception', ['meetingIds' => $meetingIds, 'message' => $e->getMessage()]);
+
+            return [];
+        }
+    }
+
+    /**
      * هل خادم BBB يستجيب أصلاً؟ جذر الـ API يُرجع returncode=SUCCESS ورقم الإصدار بلا
      * checksum — فيفرّق بين BBB معطّل/معلّق وبين فشل create لجلسة بعينها.
      */

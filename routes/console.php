@@ -75,6 +75,12 @@ Artisan::command('chat:backfill-conversations {--dry-run : عرض العدد د�
 // مرة واحدة بعد ربط رصيد الحجز بإغلاق الجلسات (ويمكن إعادته بأمان): sessions_used كان لا يُخصم إلا
 // بتسجيل حضور يدوي لا تستدعيه الواجهة، فبقي صفراً وبقيت الحجوزات confirmed بعد انتهائها. يعيد
 // اشتقاقه لكل حجز مدفوع بـ SessionService::syncBookingUsage. --dry-run ينفّذ داخل معاملة ويتراجع.
+// الجلب الدوري لتقارير الجلسات PDF (FetchSessionRecordingsJob) مقيّد بنافذة recording_lookup_window_days —
+// هذا يجلبها لكل الجلسات المنتهية الأقدم أيضاً (مرة واحدة بعد إضافة الميزة، ويمكن إعادته بأمان).
+Artisan::command('sessions:fetch-bbb-reports', function (SessionService $sessions) {
+    $this->info('Sessions updated: '.$sessions->fetchAvailableReports(withinLookupWindow: false));
+})->purpose('جلب روابط تقرير الجلسة PDF من BBB لكل الجلسات المنتهية');
+
 Artisan::command('bookings:sync-usage {--dry-run : عرض ما سيتغير دون حفظ}', function (SessionService $sessions) {
     $changed = 0;
     $completed = 0;
