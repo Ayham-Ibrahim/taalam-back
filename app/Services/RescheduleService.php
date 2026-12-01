@@ -277,16 +277,10 @@ class RescheduleService
             : $session?->booking?->student?->user;
     }
 
-    public function isAwaitingCounterparty(RescheduleRequest $rescheduleRequest): bool
-    {
-        return $rescheduleRequest->status === 'pending'
-            && $rescheduleRequest->counterparty_response === 'pending'
-            && $rescheduleRequest->counterparty_deadline?->isFuture();
-    }
-
     /**
      * رد الطرف الآخر على الاقتراح. القبول يطبّق الموعد فوراً (بعد إعادة فحص التعارض —
      * قد يكون حُجز شيء آخر في هذا الموعد منذ الطلب)، والرفض يصعّد الطلب للأدمن.
+     * الرد متاح أيضاً بعد تصعيد انقضاء المهلة ما دام الأدمن لم يحسم (awaitsCounterpartyResponse).
      * القفل يمنع ردّين متزامنين (أو رداً متزامناً مع قرار أدمن) من تطبيق الطلب مرتين.
      */
     public function respond(RescheduleRequest $rescheduleRequest, User $user, bool $accept): RescheduleRequest
@@ -294,7 +288,7 @@ class RescheduleService
         $newTime = DB::transaction(function () use ($rescheduleRequest, $user, $accept) {
             $locked = RescheduleRequest::whereKey($rescheduleRequest->id)->lockForUpdate()->firstOrFail();
 
-            if (! $this->isAwaitingCounterparty($locked)) {
+            if (! $locked->awaitsCounterpartyResponse()) {
                 throw ValidationException::withMessages([
                     'status' => ['هذا الطلب لم يعد بانتظار ردك'],
                 ]);
@@ -305,7 +299,8 @@ class RescheduleService
                     'counterparty_response' => 'declined',
                     'counterparty_responded_at' => now(),
                     'escalated' => true,
-                    'sla_due_at' => $this->adminSlaDueAt(),
+                    // المصعَّد سابقاً بانقضاء المهلة يحتفظ بـ SLA الأدمن الذي بدأ عند تصعيده
+                    'sla_due_at' => $locked->escalated ? $locked->sla_due_at : $this->adminSlaDueAt(),
                 ]);
 
                 $this->audit('reschedule.declined_by_counterparty', $locked, [], ['escalated' => true], null, $user->id);
@@ -403,6 +398,49 @@ class RescheduleService
         return $escalated;
     }
 
+    /**
+     * طلب معلّق فات وقته بلا حسم — بدأت الجلسة المراد نقلها أو مرّ الموعد المقترح — يُغلق
+     * expired ويُبلَّغ الطرفان (نفس حد respondUntil). بدونه يبقى pending للأبد، فيظهر لصاحبه
+     * "بانتظار الإدارة" بلا نهاية، ويمنع اقتراح موعد تعويضي جديد للجلسة الفائتة. للأدمن بعدها
+     * التعديل المباشر (adminReschedule) أو جدولة التعويضية (scheduleMakeupByAdmin).
+     */
+    public function expireStale(): int
+    {
+        $expired = 0;
+
+        RescheduleRequest::query()
+            ->where('status', 'pending')
+            ->where(fn ($q) => $q
+                ->where(fn ($q) => $q->where('type', RescheduleRequest::TYPE_MAKEUP)->where('proposed_scheduled_at', '<=', now()))
+                ->orWhere(fn ($q) => $q->where('type', RescheduleRequest::TYPE_RESCHEDULE)
+                    ->where(fn ($q) => $q->where('current_scheduled_at', '<=', now())->orWhere('proposed_scheduled_at', '<=', now()))))
+            ->get()
+            ->each(function (RescheduleRequest $rescheduleRequest) use (&$expired) {
+                $updated = RescheduleRequest::whereKey($rescheduleRequest->id)
+                    ->where('status', 'pending')
+                    ->update([
+                        'status' => 'expired',
+                        'reviewed_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+
+                if (! $updated) {
+                    return;
+                }
+
+                $expired++;
+                $rescheduleRequest->refresh();
+                $this->audit('reschedule.expired', $rescheduleRequest, ['status' => 'pending'], ['status' => 'expired']);
+                $this->notifyBothParties(
+                    $rescheduleRequest,
+                    new RescheduleRequestReviewed('expired', kind: $rescheduleRequest->type),
+                    'reschedule.expired',
+                );
+            });
+
+        return $expired;
+    }
+
     private function notifyCounterpartyRequested(ClassSession $session, RescheduleRequest $rescheduleRequest, User $requester): void
     {
         $counterparty = $this->counterpartyUser($rescheduleRequest);
@@ -430,7 +468,7 @@ class RescheduleService
                     $rescheduleRequest->requester_role,
                     $rescheduleRequest->current_scheduled_at,
                     $rescheduleRequest->proposed_scheduled_at,
-                    $rescheduleRequest->counterparty_deadline,
+                    $rescheduleRequest->respondUntil(),
                     $rescheduleRequest->reason,
                     $rescheduleRequest->type,
                 ),
@@ -440,8 +478,8 @@ class RescheduleService
     }
 
     /**
-     * الأدمن: قراره مطلوب الآن. صاحب الطلب: الطرف الآخر رفض/لم يرد وأُحيل طلبه للإدارة.
-     * الطرف الآخر عند انقضاء المهلة: فاته الرد والقرار صار للإدارة.
+     * الأدمن: قراره مطلوب الآن. صاحب الطلب: عند رفض الطرف الآخر فقط — انقضاء المهلة لا يغيّر
+     * شيئاً عند الطرفين: مهلة الرد بالنسبة لهما بداية الجلسة، والطلب بانتظار الطرف الآخر.
      */
     private function notifyEscalated(RescheduleRequest $rescheduleRequest, string $cause): void
     {
@@ -454,13 +492,10 @@ class RescheduleService
             $rescheduleRequest->type,
         );
 
-        collect([
-            $rescheduleRequest->loadMissing('requester')->requester,
-            $cause === 'timeout' ? $this->counterpartyUser($rescheduleRequest) : null,
-        ])
-            ->filter()
-            ->unique('id')
-            ->each(fn (User $party) => $this->notifications->send($party, $notification(false), 'reschedule.escalated'));
+        // انقضاء المهلة تصعيد داخلي للأدمن فقط — الطلب يبقى عند الطرفين بانتظار الطرف الآخر
+        if ($cause === 'declined' && ($requester = $rescheduleRequest->loadMissing('requester')->requester)) {
+            $this->notifications->send($requester, $notification(false), 'reschedule.escalated');
+        }
 
         User::query()
             ->where('role', 'admin')
@@ -599,7 +634,34 @@ class RescheduleService
         return null;
     }
 
+    /**
+     * القفل يمنع موافقة الأدمن من التزامن مع رد الطرف الآخر (respond) أو قرار أدمن آخر —
+     * الاثنان نشطان معاً بعد التصعيد، فبدونه قد يُطبَّق الطلب مرتين بموعدين مختلفين.
+     */
     public function approve(RescheduleRequest $rescheduleRequest, User $admin, ?Carbon $alternativeAt = null, ?string $notes = null): RescheduleRequest
+    {
+        [$rescheduleRequest, $newTime] = DB::transaction(function () use ($rescheduleRequest, $admin, $alternativeAt, $notes) {
+            $locked = RescheduleRequest::whereKey($rescheduleRequest->id)->lockForUpdate()->firstOrFail();
+
+            return [$locked, $this->applyApproval($locked, $admin, $alternativeAt, $notes)];
+        });
+
+        // يُبلَّغ الطرفان معاً — الطالب والمعلم — لا صاحب الطلب وحده: نفس سبب
+        // reject() بالضبط (الموعد الجديد يخص جدول الطرفين كليهما، لا صاحب الطلب
+        // فقط). قبل هذا الإصلاح كان الطرف الآخر (الذي لم يُرسل الطلب) لا يُبلَّغ
+        // إطلاقاً رغم أن جلسته هو أيضاً تغيّر موعدها فعلياً. (التعويضية بُلِّغت عند إنشائها.)
+        if (! $rescheduleRequest->isMakeup()) {
+            $this->notifyBothParties(
+                $rescheduleRequest,
+                new RescheduleRequestReviewed($rescheduleRequest->status, $newTime, adminNotes: $notes),
+                'reschedule.approved',
+            );
+        }
+
+        return $rescheduleRequest->fresh();
+    }
+
+    private function applyApproval(RescheduleRequest $rescheduleRequest, User $admin, ?Carbon $alternativeAt, ?string $notes): Carbon
     {
         if ($rescheduleRequest->status !== 'pending') {
             throw ValidationException::withMessages([
@@ -625,6 +687,19 @@ class RescheduleService
             // تُنشئ التعويضية بالموعد المعتمد وتُبلّغ الطرفين (MakeupSessionScheduled) بشروط الأدمن
             $this->sessions->scheduleMakeupByAdmin($session, $admin, $newTime, $notes, $rescheduleRequest->id);
         } else {
+            // جلسة بدأت/انتهت لا يُنقل موعدها — وإلا تعود scheduled فيضيع حضورها ومستحقاتها
+            if ($session->status !== 'scheduled' || now()->gte($session->scheduled_at)) {
+                throw ValidationException::withMessages([
+                    'status' => ['لا يمكن الموافقة — الجلسة بدأت أو انتهت'],
+                ]);
+            }
+
+            if ($newTime->lte(now())) {
+                throw ValidationException::withMessages([
+                    'alternative_scheduled_at' => ['الموعد مضى — حدّد موعداً بديلاً في المستقبل'],
+                ]);
+            }
+
             // فحص ملزم مستقل عن فحص request() — الوقت بينهما قد يشهد حجوزاً آخر
             // يتعارض مع نفس هذا الموعد المقترح (نفس مبدأ إعادة الفحص عند approveIndividualRequest).
             $this->assertNewTimeHasNoConflict($session, $newTime);
@@ -645,19 +720,7 @@ class RescheduleService
             'new_scheduled_at' => $newTime->toDateTimeString(),
         ], $notes, $admin->id);
 
-        // يُبلَّغ الطرفان معاً — الطالب والمعلم — لا صاحب الطلب وحده: نفس سبب
-        // reject() بالضبط (الموعد الجديد يخص جدول الطرفين كليهما، لا صاحب الطلب
-        // فقط). قبل هذا الإصلاح كان الطرف الآخر (الذي لم يُرسل الطلب) لا يُبلَّغ
-        // إطلاقاً رغم أن جلسته هو أيضاً تغيّر موعدها فعلياً. (التعويضية بُلِّغت عند إنشائها.)
-        if (! $rescheduleRequest->isMakeup()) {
-            $this->notifyBothParties(
-                $rescheduleRequest,
-                new RescheduleRequestReviewed($rescheduleRequest->status, $newTime, adminNotes: $notes),
-                'reschedule.approved',
-            );
-        }
-
-        return $rescheduleRequest->fresh();
+        return $newTime;
     }
 
     /**
@@ -782,18 +845,25 @@ class RescheduleService
 
     public function reject(RescheduleRequest $rescheduleRequest, User $admin, string $reason): RescheduleRequest
     {
-        if ($rescheduleRequest->status !== 'pending') {
-            throw ValidationException::withMessages([
-                'status' => ['لا يمكن الرفض إلا لطلب بانتظار المراجعة'],
-            ]);
-        }
+        // نفس قفل approve() — لا يتزامن الرفض مع قبول الطرف الآخر
+        $rescheduleRequest = DB::transaction(function () use ($rescheduleRequest, $admin, $reason) {
+            $locked = RescheduleRequest::whereKey($rescheduleRequest->id)->lockForUpdate()->firstOrFail();
 
-        $rescheduleRequest->update([
-            'status' => 'rejected',
-            'rejection_reason' => $reason,
-            'reviewed_by' => $admin->id,
-            'reviewed_at' => now(),
-        ]);
+            if ($locked->status !== 'pending') {
+                throw ValidationException::withMessages([
+                    'status' => ['لا يمكن الرفض إلا لطلب بانتظار المراجعة'],
+                ]);
+            }
+
+            $locked->update([
+                'status' => 'rejected',
+                'rejection_reason' => $reason,
+                'reviewed_by' => $admin->id,
+                'reviewed_at' => now(),
+            ]);
+
+            return $locked;
+        });
 
         $this->audit('reschedule.rejected', $rescheduleRequest, [], ['status' => 'rejected'], $reason, $admin->id);
 

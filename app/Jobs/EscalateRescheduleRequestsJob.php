@@ -11,7 +11,7 @@ use Illuminate\Queue\SerializesModels;
 
 /**
  * يصعّد للأدمن طلبات تغيير الموعد التي انقضت مهلة رد الطرف الآخر عليها بلا رد
- * (counterparty_deadline). مجدول كل دقيقة (routes/console.php).
+ * (counterparty_deadline)، ويُغلق expired ما فات وقته بلا حسم. مجدول كل دقيقة (routes/console.php).
  */
 class EscalateRescheduleRequestsJob implements ShouldQueue
 {
@@ -20,5 +20,6 @@ class EscalateRescheduleRequestsJob implements ShouldQueue
     public function handle(RescheduleService $rescheduleService): void
     {
         $rescheduleService->escalateTimedOut();
+        $rescheduleService->expireStale();
     }
 }

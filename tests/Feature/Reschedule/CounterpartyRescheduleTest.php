@@ -161,9 +161,87 @@ class CounterpartyRescheduleTest extends TestCase
         $this->assertTrue($request->escalated);
         $this->assertSame('pending', $request->status);
         Notification::assertSentTo($admin, RescheduleRequestEscalated::class);
-        // الطرف الذي فاته الرد يُبلَّغ أيضاً
-        Notification::assertSentTo($this->studentUser, RescheduleRequestEscalated::class);
+        // الطرفان لا يُبلَّغان — مهلة الرد بداية الجلسة والطلب بانتظار الطرف الآخر
+        Notification::assertNotSentTo($this->teacherUser, RescheduleRequestEscalated::class);
+        Notification::assertNotSentTo($this->studentUser, RescheduleRequestEscalated::class);
 
+        $this->as($this->token($this->teacherUser))
+            ->getJson('/api/reschedule-requests')
+            ->assertJsonPath('data.0.awaitingCounterparty', true);
+    }
+
+    public function test_a_timed_out_request_stays_visible_and_answerable_until_the_admin_decides(): void
+    {
+        $proposedAt = now()->addDays(4)->startOfMinute();
+        $this->propose($this->teacherUser, $proposedAt)->assertStatus(201);
+        $request = RescheduleRequest::firstOrFail();
+
+        $this->travel(13)->hours();
+        (new EscalateRescheduleRequestsJob)->handle(app(\App\Services\RescheduleService::class));
+
+        $this->as($this->token($this->studentUser))
+            ->getJson('/api/my-pending-actions')
+            ->assertOk()
+            ->assertJsonPath('data.awaiting_response.0.id', $request->id)
+            ->assertJsonPath('data.awaiting_response.0.respond_until', $this->session->scheduled_at->toIso8601String());
+
+        $this->as($this->token($this->studentUser))
+            ->getJson("/api/class-sessions/{$this->session->id}")
+            ->assertOk()
+            ->assertJsonPath('data.pending_reschedule_request.awaiting_my_response', true)
+            ->assertJsonPath('data.pending_reschedule_request.respond_until', fn ($v) => \Illuminate\Support\Carbon::parse($v)->eq($this->session->scheduled_at));
+
+        $this->as($this->token($this->studentUser))
+            ->postJson("/api/reschedule-requests/{$request->id}/accept")
+            ->assertOk();
+
+        $this->assertSame('approved', $request->fresh()->status);
+        $this->assertTrue($this->session->fresh()->scheduled_at->eq($proposedAt));
+    }
+
+    public function test_declining_a_timed_out_request_keeps_the_admin_sla(): void
+    {
+        $this->propose($this->teacherUser, now()->addDays(4))->assertStatus(201);
+        $request = RescheduleRequest::firstOrFail();
+
+        $this->travel(13)->hours();
+        (new EscalateRescheduleRequestsJob)->handle(app(\App\Services\RescheduleService::class));
+        $slaDueAt = $request->fresh()->sla_due_at;
+
+        $this->travel(1)->hours();
+        $this->as($this->token($this->studentUser))
+            ->postJson("/api/reschedule-requests/{$request->id}/decline")
+            ->assertOk();
+
+        $request->refresh();
+        $this->assertSame('declined', $request->counterparty_response);
+        $this->assertSame('pending', $request->status);
+        $this->assertTrue($request->sla_due_at->eq($slaDueAt));
+    }
+
+    public function test_a_timed_out_request_is_no_longer_answerable_once_decided_or_its_session_started(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->propose($this->teacherUser, now()->addDays(4))->assertStatus(201);
+        $request = RescheduleRequest::firstOrFail();
+
+        $this->travel(13)->hours();
+        (new EscalateRescheduleRequestsJob)->handle(app(\App\Services\RescheduleService::class));
+
+        // الجلسة بدأت — لا معنى لنقل موعدها
+        $this->travelTo($this->session->scheduled_at->copy()->addMinute());
+        $this->as($this->token($this->studentUser))
+            ->getJson('/api/my-pending-actions')
+            ->assertJsonCount(0, 'data.awaiting_response');
+        $this->as($this->token($this->studentUser))
+            ->postJson("/api/reschedule-requests/{$request->id}/accept")
+            ->assertStatus(422);
+
+        // وبعد قرار الأدمن لا يعود ظاهراً للرد
+        $this->travelBack();
+        $this->as($this->token($admin))
+            ->postJson("/api/reschedule-requests/{$request->id}/reject", ['reason' => 'لا'])
+            ->assertOk();
         $this->as($this->token($this->studentUser))
             ->postJson("/api/reschedule-requests/{$request->id}/accept")
             ->assertStatus(422);
@@ -303,6 +381,42 @@ class CounterpartyRescheduleTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.counterpartyResponse', 'pending');
+    }
+
+    public function test_an_undecided_request_expires_when_its_session_starts(): void
+    {
+        $this->propose($this->teacherUser, now()->addDays(4))->assertStatus(201);
+        $request = RescheduleRequest::firstOrFail();
+        $originalTime = $this->session->scheduled_at->copy();
+
+        $this->travelTo($originalTime->copy()->addMinute());
+        (new EscalateRescheduleRequestsJob)->handle(app(\App\Services\RescheduleService::class));
+
+        $this->assertSame('expired', $request->fresh()->status);
+        $this->assertTrue($this->session->fresh()->scheduled_at->eq($originalTime));
+        Notification::assertSentTo($this->teacherUser, RescheduleRequestReviewed::class, fn ($n) => $n->toArray($this->teacherUser)['status'] === 'expired');
+        Notification::assertSentTo($this->studentUser, RescheduleRequestReviewed::class, fn ($n) => $n->toArray($this->studentUser)['status'] === 'expired');
+    }
+
+    public function test_admin_cannot_move_a_session_that_already_started(): void
+    {
+        $admin = User::factory()->admin()->create();
+        // تبليغ غياب بلا موعد مقترح — للأدمن مباشرة
+        $this->as($this->token($this->teacherUser))
+            ->postJson("/api/class-sessions/{$this->session->id}/reschedule-requests", ['reason' => 'طارئ'])
+            ->assertStatus(201);
+        $request = RescheduleRequest::firstOrFail();
+
+        // بدأت الجلسة قبل أن يُغلق المجدول الطلب
+        $this->travelTo($this->session->scheduled_at->copy()->addMinute());
+
+        $this->as($this->token($admin))
+            ->postJson("/api/reschedule-requests/{$request->id}/approve", [
+                'alternative_scheduled_at' => now()->addDays(2)->toDateTimeString(),
+            ])
+            ->assertStatus(422);
+
+        $this->assertSame('pending', $request->fresh()->status);
     }
 
     private function propose(User $user, Carbon $proposedAt, ?ClassSession $session = null)

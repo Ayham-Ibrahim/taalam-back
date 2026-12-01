@@ -187,6 +187,22 @@ class MakeupRequestTest extends TestCase
         $this->propose($studentUser, now()->addDays(2), $session)->assertStatus(422);
     }
 
+    public function test_an_undecided_makeup_request_expires_and_frees_the_session_for_a_new_proposal(): void
+    {
+        $this->propose($this->studentUser, now()->addDays(2))->assertStatus(201);
+        $request = RescheduleRequest::firstOrFail();
+
+        // مرّ الموعد المقترح دون رد ولا قرار أدمن
+        $this->travel(49)->hours();
+        (new \App\Jobs\EscalateRescheduleRequestsJob)->handle(app(\App\Services\RescheduleService::class));
+
+        $this->assertSame('expired', $request->fresh()->status);
+        Notification::assertSentTo($this->teacherUser, \App\Notifications\RescheduleRequestReviewed::class, fn ($n) => $n->toArray($this->teacherUser)['status'] === 'expired');
+
+        // الجلسة الفائتة عادت قابلة لاقتراح موعد تعويضي جديد
+        $this->propose($this->studentUser, now()->addDays(2))->assertStatus(201);
+    }
+
     private function propose(User $user, Carbon $proposedAt, ?ClassSession $session = null)
     {
         $session ??= $this->session;

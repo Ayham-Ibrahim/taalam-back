@@ -226,6 +226,8 @@ class RescheduleRequestController extends Controller
             'counterpartyDeadline' => $this->toIso($rescheduleRequest->counterparty_deadline),
             'counterpartyRespondedAt' => $this->toIso($rescheduleRequest->counterparty_responded_at),
             'escalated' => (bool) $rescheduleRequest->escalated,
+            // لصاحب الطلب في "طلباتي": ما زال بانتظار الطرف الآخر — حتى بعد التصعيد الداخلي للأدمن
+            'awaitingCounterparty' => $rescheduleRequest->awaitsCounterpartyResponse(),
             'createdAt' => $this->toIso($rescheduleRequest->created_at),
         ];
     }
