@@ -19,7 +19,6 @@ class PayoutDetailResource extends PayoutResource
         return [
             ...parent::toArray($request),
             'grossAmount' => (float) $this->gross_amount,
-            'deductions' => (float) $this->deductions,
             'currency' => $this->currency,
             'notes' => $this->notes,
             'createdAt' => optional($this->created_at)->toDateString(),

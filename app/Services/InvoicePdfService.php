@@ -138,8 +138,6 @@ class InvoicePdfService
             'sessionsCount' => $payout->sessions_count,
             'items' => $items,
             'grossAmount' => (float) $payout->gross_amount,
-            'deductions' => (float) $payout->deductions,
-            'netAmount' => (float) $payout->net_amount,
             'currency' => $payout->currency,
             'statusLabel' => $this->payoutStatusLabel($payout->status),        ], 'invoices.payout-pdf');
     }
@@ -180,8 +178,6 @@ class InvoicePdfService
             'sessionsCount' => $payout->purchases_count,
             'items' => $items,
             'grossAmount' => (float) $payout->gross_amount,
-            'deductions' => 0.0,
-            'netAmount' => (float) $payout->net_amount,
             'currency' => $payout->currency,
             'statusLabel' => $this->payoutStatusLabel($payout->status),
         ], 'invoices.payout-pdf');

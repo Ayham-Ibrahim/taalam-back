@@ -44,7 +44,6 @@ class SupporterPayoutsExport implements FromQuery, ShouldAutoSize, WithEvents, W
             'العملة',
             'الحالة',
             'تاريخ الدفع',
-            'مرجع التحويل',
         ];
     }
 
@@ -60,7 +59,6 @@ class SupporterPayoutsExport implements FromQuery, ShouldAutoSize, WithEvents, W
             $payout->currency,
             $payout->isPaid() ? 'مدفوعة' : 'غير مدفوعة',
             $payout->paid_at?->format('Y-m-d H:i'),
-            $payout->transfer_reference,
         ];
     }
 
