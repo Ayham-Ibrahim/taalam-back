@@ -114,6 +114,12 @@ class TeacherSessionsReportService
                 'notInPayoutsAmount' => 0.0,
                 'settlementsAmount' => 0.0,
                 'platformRevenue' => 0.0,
+                // أجزاء من platformRevenue: صافي قيمة الجلسات الفائتة بلا تعويضية الباقية للمنصة — غياب
+                // المعلم (معلّقة حتى تُنشأ تعويضية) وغياب الطلاب (بعد ما صُرف للمعلم عنها من تعويض)؛
+                // forfeitedRevenue مجموعهما، والباقي من platformRevenue للجلسات المنعقدة
+                'forfeitedRevenue' => 0.0,
+                'teacherAbsentRevenue' => 0.0,
+                'studentNoShowRevenue' => 0.0,
             ];
 
             foreach ($group as $session) {
@@ -139,7 +145,9 @@ class TeacherSessionsReportService
                 }
 
                 // قبل فحص المستحق: غياب المعلم لا مستحق له لكن قيمته للمنصة
-                $row['platformRevenue'] += $forfeited[$session->id] ?? 0.0;
+                $forfeitedAmount = $forfeited[$session->id] ?? 0.0;
+                $row['platformRevenue'] += $forfeitedAmount;
+                $row[$session->attendance_outcome === ClassSession::OUTCOME_TEACHER_ABSENT ? 'teacherAbsentRevenue' : 'studentNoShowRevenue'] += $forfeitedAmount;
 
                 // بلا مستحق: غياب المعلم، أو بلا اشتراك مدفوع، أو خارج السقف — لا تُعد حصة
                 if ($amount['amount'] <= 0 && $pending <= 0) {
@@ -162,12 +170,18 @@ class TeacherSessionsReportService
                 $row['notInPayoutsAmount'] += $pending;
                 $row['settlementsAmount'] += (float) ($settlementItems[$session->id] ?? 0) + $pending;
                 $row['teacherRevenue'] += $amount['amount'] + $pending;
-                $row['platformRevenue'] += ($platformAmounts[$session->id] ?? 0.0)
-                    - ($compensation[$session->id] ?? 0.0)
-                    - ($fixedCompensations[$session->id] ?? 0.0);
+                $deductions = ($compensation[$session->id] ?? 0.0) + ($fixedCompensations[$session->id] ?? 0.0);
+                $row['platformRevenue'] += ($platformAmounts[$session->id] ?? 0.0) - $deductions;
+
+                // تعويض غياب الطلاب يُدفع من قيمة جلستهم الفائتة — يُطرح منها لا من المنعقدة
+                if ($this->isMissed($session)) {
+                    $row['studentNoShowRevenue'] -= $deductions;
+                }
             }
 
-            foreach (['teacherRevenue', 'inPayoutsAmount', 'notInPayoutsAmount', 'settlementsAmount', 'platformRevenue'] as $key) {
+            $row['forfeitedRevenue'] = $row['teacherAbsentRevenue'] + $row['studentNoShowRevenue'];
+
+            foreach (['teacherRevenue', 'inPayoutsAmount', 'notInPayoutsAmount', 'settlementsAmount', 'platformRevenue', 'forfeitedRevenue', 'teacherAbsentRevenue', 'studentNoShowRevenue'] as $key) {
                 $row[$key] = round($row[$key], 2);
             }
 
@@ -188,7 +202,7 @@ class TeacherSessionsReportService
             $totals[$key] = (int) $rows->sum($key);
         }
 
-        foreach (['teacherRevenue', 'inPayoutsAmount', 'notInPayoutsAmount', 'settlementsAmount', 'platformRevenue'] as $key) {
+        foreach (['teacherRevenue', 'inPayoutsAmount', 'notInPayoutsAmount', 'settlementsAmount', 'platformRevenue', 'forfeitedRevenue', 'teacherAbsentRevenue', 'studentNoShowRevenue'] as $key) {
             $totals[$key] = round((float) $rows->sum($key), 2);
         }
 

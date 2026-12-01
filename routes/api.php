@@ -36,6 +36,7 @@ use App\Http\Controllers\Payout\FinancePayoutController;
 use App\Http\Controllers\Payout\PayoutController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Report\AcademicSupportFinanceReportController;
+use App\Http\Controllers\Report\GrowthReportController;
 use App\Http\Controllers\Report\PlatformNetProfitReportController;
 use App\Http\Controllers\Report\StudentsLocationReportController;
 use App\Http\Controllers\Report\StudentsReportController;
@@ -414,6 +415,9 @@ Route::middleware('auth:sanctum')->group(function () {
     // صافي أرباح المنصة: أرباح الحصص + أرباح الدعم الأكاديمي − رواتب الموظفين
     Route::get('reports/platform-profit/export', [PlatformNetProfitReportController::class, 'export']);
     Route::get('reports/platform-profit', [PlatformNetProfitReportController::class, 'index']);
+    // نمو المنصة: مؤشرات الفترة مقابل السابقة المماثلة + اتجاه 12 شهراً
+    Route::get('reports/growth/months', [GrowthReportController::class, 'compareMonths']);
+    Route::get('reports/growth', [GrowthReportController::class, 'index']);
     // تقرير التسويق: الطلاب حسب الموقع (دولة ← ولاية) × المنهج
     Route::get('reports/students-location/export', [StudentsLocationReportController::class, 'export']);
     Route::get('reports/students-location/students', [StudentsLocationReportController::class, 'students']);

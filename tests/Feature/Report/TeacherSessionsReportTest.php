@@ -46,6 +46,10 @@ class TeacherSessionsReportTest extends TestCase
         $this->assertSame(3, $report['totals']['sessionsCount']);
         $this->assertEquals(250.0, $report['totals']['teacherRevenue']);
         $this->assertEquals(390.0, $report['totals']['platformRevenue']);
+        // منها الفائتتان: غياب الطلاب (50 + 60) = 110، وغياب المعلم (100 + 60) = 160؛ والمنعقدتان 120
+        $this->assertEquals(110.0, $report['totals']['studentNoShowRevenue']);
+        $this->assertEquals(160.0, $report['totals']['teacherAbsentRevenue']);
+        $this->assertEquals(270.0, $report['totals']['forfeitedRevenue']);
         $this->assertSame($teacher->id, $report['rows'][0]['teacherId']);
     }
 
@@ -176,6 +180,11 @@ class TeacherSessionsReportTest extends TestCase
         $this->assertSame(1, $before['studentNoShowCount']);
         $this->assertEquals(330.0, $before['teacherRevenue']);
         $this->assertEquals(310.0, $before['platformRevenue']);
+        // التعويض (30) يُطرح من قيمة الجلسة الفائتة (100 + 60) لا من المنعقدة: 130 لغياب الطلاب، و180 = 3 × 60
+        // للمنعقدة كاملة
+        $this->assertEquals(130.0, $before['studentNoShowRevenue']);
+        $this->assertEquals(0.0, $before['teacherAbsentRevenue']);
+        $this->assertEquals(130.0, $before['forfeitedRevenue']);
 
         $payout = app(PayoutService::class)->generateForPeriod($teacher, now()->subDays(7), now());
         $this->assertEquals(330.0, (float) $payout->gross_amount);

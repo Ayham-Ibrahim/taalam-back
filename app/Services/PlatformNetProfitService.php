@@ -47,6 +47,8 @@ class PlatformNetProfitService
             'filters' => ['from' => $from->toDateString(), 'to' => $to->toDateString()],
             'totals' => [
                 'sessionsProfit' => $sum('sessionsProfit'),
+                'teacherAbsentProfit' => $sum('teacherAbsentProfit'),
+                'studentNoShowProfit' => $sum('studentNoShowProfit'),
                 'supportProfit' => $sum('supportProfit'),
                 'totalProfit' => $sum('totalProfit'),
                 'salaries' => $sum('salaries'),
@@ -65,6 +67,10 @@ class PlatformNetProfitService
         $salaries = $this->payroll->report($month, $month, null)['summary']['netTotal'];
 
         $sessionsProfit = round((float) $sessions['platformRevenue'], 2);
+        // أجزاء من أرباح الحصص: صافي قيمة جلسات فائتة بلا تعويضية — غياب المعلم (تنتقل للمعلم إن
+        // أُنشئت تعويضية) وغياب الطلاب (بعد تعويض المعلم عنها)
+        $teacherAbsentProfit = round((float) $sessions['teacherAbsentRevenue'], 2);
+        $studentNoShowProfit = round((float) $sessions['studentNoShowRevenue'], 2);
         $supportProfit = round((float) $support['platformAmount'], 2);
         $totalProfit = round($sessionsProfit + $supportProfit, 2);
 
@@ -75,6 +81,8 @@ class PlatformNetProfitService
             'sessionsCount' => (int) $sessions['sessionsCount'],
             'supportPurchasesCount' => (int) $support['purchasesCount'],
             'sessionsProfit' => $sessionsProfit,
+            'teacherAbsentProfit' => $teacherAbsentProfit,
+            'studentNoShowProfit' => $studentNoShowProfit,
             'supportProfit' => $supportProfit,
             'totalProfit' => $totalProfit,
             'salaries' => round((float) $salaries, 2),
