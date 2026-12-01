@@ -56,6 +56,48 @@ class RescheduleRequest extends Model
         return $this->type === self::TYPE_MAKEUP;
     }
 
+    /**
+     * هل يستطيع الطرف الآخر الرد (قبول/رفض) الآن: ضمن مهلته، أو بعد انقضائها بلا رد
+     * (timeout — أُحيل للأدمن) ما دام الأدمن لم يحسم الطلب والموعدان لم يفوتا بعد.
+     * يوازي scopeAwaitingCounterpartyResponse حرفياً.
+     */
+    public function awaitsCounterpartyResponse(): bool
+    {
+        if ($this->status !== 'pending') {
+            return false;
+        }
+
+        if ($this->counterparty_response === 'pending') {
+            return (bool) $this->counterparty_deadline?->isFuture();
+        }
+
+        return $this->counterparty_response === 'timeout'
+            && $this->proposed_scheduled_at?->isFuture()
+            && ($this->isMakeup() || $this->current_scheduled_at?->isFuture());
+    }
+
+    /**
+     * آخر لحظة يستطيع فيها الطرف الآخر الرد — بداية الجلسة: التعويضية بموعدها المقترح، ونقل
+     * الموعد بأقرب الموعدين (الحالي أو المقترح). counterparty_deadline داخلي لتصعيد الطلب للأدمن.
+     */
+    public function respondUntil(): ?\Illuminate\Support\Carbon
+    {
+        if ($this->isMakeup() || ! $this->current_scheduled_at) {
+            return $this->proposed_scheduled_at;
+        }
+
+        return $this->proposed_scheduled_at?->min($this->current_scheduled_at) ?? $this->current_scheduled_at;
+    }
+
+    public function scopeAwaitingCounterpartyResponse($query)
+    {
+        return $query->where('status', 'pending')->where(fn ($q) => $q
+            ->where(fn ($q) => $q->where('counterparty_response', 'pending')->where('counterparty_deadline', '>', now()))
+            ->orWhere(fn ($q) => $q->where('counterparty_response', 'timeout')
+                ->where('proposed_scheduled_at', '>', now())
+                ->where(fn ($q) => $q->where('type', self::TYPE_MAKEUP)->orWhere('current_scheduled_at', '>', now()))));
+    }
+
     public function session()
     {
         return $this->belongsTo(ClassSession::class, 'class_session_id');

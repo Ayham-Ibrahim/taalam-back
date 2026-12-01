@@ -3,10 +3,12 @@
 namespace App\Services;
 
 use App\Models\User;
+use Illuminate\Support\Carbon;
 
 /**
  * زر "توليد المستحقات" الموحّد في صفحة المستحقات المالية: كشوف المعلمين والمراكز، والداعمين
- * الأكاديميين، ورواتب الموظفين لشهر واحد — دفعة واحدة. كل خدمة آمنة التكرار، فلا معاملة جامعة:
+ * الأكاديميين، ورواتب الموظفين — كلها للشهر المختار، دفعة واحدة: للمعلمين والداعمين جلسات ذلك
+ * الشهر واشتراكاته غير المصروفة فقط (حتى الآن إن كان الشهر الحالي). كل خدمة آمنة التكرار، فلا معاملة جامعة:
  * فشلٌ في جزء يُصلَح بإعادة الضغط دون صرف شيء مرتين.
  */
 class FinancePayoutService
@@ -28,9 +30,12 @@ class FinancePayoutService
     {
         $employees = $this->payroll->generateMonth($month, $rates, $by);
 
+        $from = Carbon::createFromFormat('!Y-m', $month);
+        $until = $from->copy()->endOfMonth()->min(now());
+
         return [
-            'teachers' => $this->payouts->generateAll(),
-            'supporters' => $this->supporterPayouts->generateAll(),
+            'teachers' => $this->payouts->generateAll($until, $from),
+            'supporters' => $this->supporterPayouts->generateAll($until, $from),
             'employees' => $employees,
             'month' => $month,
         ];

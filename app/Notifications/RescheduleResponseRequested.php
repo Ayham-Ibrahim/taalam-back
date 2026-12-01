@@ -60,7 +60,7 @@ class RescheduleResponseRequested extends Notification implements ShouldQueue
 
         return $mail
             ->line('Please accept or decline from your sessions page on the platform.')
-            ->line("If you do not respond by {$deadline->format('H:i')} on {$deadline->format('Y-m-d')}, the request will be forwarded to the administration.");
+            ->line("Please respond before the session starts ({$deadline->format('H:i')} on {$deadline->format('Y-m-d')}).");
     }
 
     public function toArray($notifiable): array

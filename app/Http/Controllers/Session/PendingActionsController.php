@@ -18,7 +18,8 @@ use Illuminate\Support\Carbon;
  * لصفحات والمفلترة افتراضياً على القادمة، فتختفي منها الجلسة الفائتة القابلة للتعويض).
  *
  *  - awaiting_response: طلبات تغيير موعد/موعد تعويضي المستخدم هو الطرف الآخر فيها، ومهلة
- *    رده لم تنتهِ (نفس شرط RescheduleService::isAwaitingCounterparty).
+ *    رده لم تنتهِ — أو انتهت فأُحيلت للإدارة ولم يحسمها الأدمن بعد (escalated)، فيبقى الرد
+ *    ممكناً (RescheduleRequest::awaitsCounterpartyResponse).
  *  - makeup_eligible: جلسات فائتة غاب عنها المعلم يحق اقتراح موعد تعويضي لها (نفس شروط
  *    SessionService::isEligibleForMakeupRequest)، بلا طلب معلّق.
  *  - awaiting_payment (للطالب فقط): باقات/دورات بانتظار الدفع لم تنقضِ مهلتها — تضيع بانتهائها.
@@ -43,16 +44,14 @@ class PendingActionsController extends Controller
         $awaitingConfirmation = $teacherId ? $this->awaitingConfirmation($teacherId) : collect();
 
         $awaiting = RescheduleRequest::query()
-            ->where('status', 'pending')
-            ->where('counterparty_response', 'pending')
-            ->where('counterparty_deadline', '>', now())
+            ->awaitingCounterpartyResponse()
             ->where('requested_by', '!=', $user->id)
             ->when($teacherId, fn ($q) => $q->where('requester_role', 'student')
                 ->whereHas('session', fn ($s) => $s->where('teacher_id', $teacherId)))
             ->when($studentId, fn ($q) => $q->where('requester_role', 'teacher')
                 ->whereHas('session.booking', fn ($b) => $b->where('student_id', $studentId)))
             ->with(['requester:id,name', 'session' => fn ($q) => $q->with(self::SESSION_RELATIONS)])
-            ->orderBy('counterparty_deadline')
+            ->orderBy('proposed_scheduled_at')
             ->get();
 
         $makeupEligible = ClassSession::query()
@@ -83,7 +82,8 @@ class PendingActionsController extends Controller
                 'requester_name' => $r->requester?->name,
                 'current_scheduled_at' => $this->iso($r->current_scheduled_at),
                 'proposed_scheduled_at' => $this->iso($r->proposed_scheduled_at),
-                'counterparty_deadline' => $this->iso($r->counterparty_deadline),
+                // مهلة الرد كما يراها المستخدم = بداية الجلسة (تصعيد الأدمن داخلي لا يظهر له)
+                'respond_until' => $this->iso($r->respondUntil()),
                 'reason' => $r->reason,
                 'session' => $this->sessionSummary($r->session, $user->isTeacher()),
             ])->values(),

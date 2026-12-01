@@ -134,7 +134,7 @@ class PayoutEndpointTest extends TestCase
             ->first();
 
         $this->assertSame('مادة', $row[2]);
-        $this->assertCount(12, $row);
+        $this->assertCount(10, $row);
     }
 
     public function test_payout_details_list_its_items_with_attendance_only_for_finance(): void

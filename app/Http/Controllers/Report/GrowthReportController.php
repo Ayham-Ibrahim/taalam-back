@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Http\Controllers\Report;
+
+use App\Http\Controllers\Controller;
+use App\Services\GrowthReportService;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\ValidationException;
+
+/** نمو المنصة مقابل الفترة السابقة — المالية للأدمن والمحاسب، والباقي للأدمن فقط. الافتراضي: الشهر الحالي حتى الآن. */
+class GrowthReportController extends Controller
+{
+    /** إعادة الحساب بتجاوز الكاش ثقيلة — حد لكل مستخدم في الدقيقة */
+    private const FRESH_PER_MINUTE = 3;
+
+    public function __construct(private readonly GrowthReportService $service) {}
+
+    public function index(Request $request)
+    {
+        $this->authorize('view-finance-reports');
+
+        $request->validate([
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'fresh' => ['nullable', 'boolean'],
+        ]);
+
+        if (! $request->filled('from') && ! $request->filled('to') && now()->day === 1) {
+            // أول يوم في الشهر: ساعات منه مقابل ساعات من الشهر السابق عيّنة لا معنى لها — الافتراضي الشهر الماضي كاملاً
+            $from = now()->subMonthNoOverflow()->startOfMonth();
+            $to = now()->subMonthNoOverflow()->endOfMonth();
+        } else {
+            $from = $request->filled('from') ? Carbon::parse($request->string('from'))->startOfDay() : now()->startOfMonth();
+            // نهاية في المستقبل تُقصّ إلى الآن: فترة لم تكتمل تُقارن بفترة كاملة فتبدو تراجعاً وهمياً
+            $to = $request->filled('to') ? Carbon::parse($request->string('to'))->endOfDay() : now();
+            $to = $to->min(now());
+        }
+
+        if ($from->gt($to)) {
+            throw ValidationException::withMessages(['from' => ['تاريخ البداية لا يمكن أن يكون في المستقبل']]);
+        }
+
+        $months = ($to->year - $from->year) * 12 + ($to->month - $from->month) + 1;
+        if ($months > GrowthReportService::MAX_MONTHS) {
+            throw ValidationException::withMessages([
+                'to' => ['أقصى مدة للتقرير '.GrowthReportService::MAX_MONTHS.' شهراً'],
+            ]);
+        }
+
+        $fresh = $request->boolean('fresh');
+        if ($fresh && ! RateLimiter::attempt('growth-report-fresh:'.$request->user()->id, self::FRESH_PER_MINUTE, fn () => true)) {
+            return $this->error('تم تحديث التقرير قبل قليل، حاول بعد دقيقة', 429);
+        }
+
+        return $this->success($this->service->getReport($from, $to, $request->user()->isAdmin(), $fresh));
+    }
+
+    /** مقارنة شهرين يختارهما المستخدم (first ثم second) — الشهر الجاري حتى الآن */
+    public function compareMonths(Request $request)
+    {
+        $this->authorize('view-finance-reports');
+
+        $currentMonth = now()->format('Y-m');
+        $request->validate([
+            'first' => ['required', 'date_format:Y-m', 'before_or_equal:'.$currentMonth],
+            'second' => ['required', 'date_format:Y-m', 'before_or_equal:'.$currentMonth],
+        ], [
+            'first.before_or_equal' => 'لا يمكن اختيار شهر في المستقبل',
+            'second.before_or_equal' => 'لا يمكن اختيار شهر في المستقبل',
+        ]);
+
+        return $this->success($this->service->compareMonths(
+            $request->string('first')->toString(),
+            $request->string('second')->toString(),
+            $request->user()->isAdmin(),
+        ));
+    }
+}

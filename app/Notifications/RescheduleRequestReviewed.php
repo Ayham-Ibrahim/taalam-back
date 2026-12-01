@@ -20,7 +20,7 @@ class RescheduleRequestReviewed extends Notification implements ShouldQueue
     use Queueable, TracksNotificationLog;
 
     /**
-     * @param  string  $status  'approved' | 'approved_with_alternative' | 'rejected'
+     * @param  string  $status  'approved' | 'approved_with_alternative' | 'rejected' | 'expired' (فات وقته بلا حسم)
      * @param  string|null  $reason  سبب الرفض — rejected فقط
      * @param  string|null  $adminNotes  ملاحظة الأدمن الحرة عند الموافقة (admin_notes) — قد تحمل
      *   ملخّص التنسيق الذي تم مباشرة مع الطرف الآخر خارج المنصة (مكالمة هاتفية مثلاً)
@@ -44,6 +44,16 @@ class RescheduleRequestReviewed extends Notification implements ShouldQueue
     public function toMail($notifiable): MailMessage
     {
         $mail = (new MailMessage)->greeting("Hello {$notifiable->name},");
+
+        if ($this->status === 'expired') {
+            return $this->kind === 'makeup'
+                ? $mail->subject('Makeup Session Request Expired')
+                    ->line('The proposed time for the makeup session passed before the request was decided.')
+                    ->line('You can propose a new time from your sessions page.')
+                : $mail->subject('Session Reschedule Request Expired')
+                    ->line('The reschedule request was not decided before its time passed.')
+                    ->line('The session stays at its original time.');
+        }
 
         if ($this->status === 'rejected' && $this->kind === 'makeup') {
             return $mail->subject('Makeup Session Request Declined')

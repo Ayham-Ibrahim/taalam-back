@@ -53,8 +53,6 @@ class PayoutsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadin
             'إلى',
             'عدد الجلسات',
             'الإجمالي',
-            'الخصومات',
-            'الصافي',
             'العملة',
             'الحالة',
             'تاريخ الدفع',
@@ -71,8 +69,6 @@ class PayoutsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadin
             $payout->period_end->format('Y-m-d'),
             $payout->sessions_count,
             (float) $payout->gross_amount,
-            (float) $payout->deductions,
-            (float) $payout->net_amount,
             $payout->currency,
             $this->statusLabel($payout->status),
             $payout->paid_at?->format('Y-m-d H:i'),
@@ -105,6 +101,6 @@ class PayoutsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadin
 
     protected function totalColumns(): array
     {
-        return ['F', 'G', 'H', 'I'];
+        return ['F', 'G'];
     }
 }

@@ -168,19 +168,9 @@
             <td class="label">{{ $countLabel ?? 'عدد الجلسات' }}</td>
             <td class="value">{{ $sessionsCount }}</td>
         </tr>
-        <tr>
-            <td class="label">الإجمالي</td>
-            <td class="value">{{ number_format($grossAmount, 2) }} {{ $currency }}</td>
-        </tr>
-        @if($deductions > 0)
-            <tr>
-                <td class="label">الخصومات</td>
-                <td class="value">-{{ number_format($deductions, 2) }} {{ $currency }}</td>
-            </tr>
-        @endif
         <tr class="grand-total">
-            <td class="label">الصافي المستحق</td>
-            <td class="value">{{ number_format($netAmount, 2) }} {{ $currency }}</td>
+            <td class="label">إجمالي المستحق</td>
+            <td class="value">{{ number_format($grossAmount, 2) }} {{ $currency }}</td>
         </tr>
     </table>
 

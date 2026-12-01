@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Employee;
+use App\Models\Payment;
 use Illuminate\Support\Carbon;
 
 /**
@@ -13,6 +14,10 @@ use Illuminate\Support\Carbon;
  * - الرواتب: EmployeePayrollService::report (netTotal بالدرهم) — كشوف شهرية، فيُحتسب راتب كل
  *   شهر تلمسه الفترة كاملاً.
  * مستحقات المعلمين والداعمين لا تُطرح: التقريران يعطيان حصة المنصة بعد فصلها أصلاً.
+ * إجمالي الدخل (قبل حصص المعلمين والداعمين، حسب تاريخ الدفع) للعرض فقط ولا يدخل في الصافي:
+ * - مدفوعات الحصص: المدفوعات الناجحة للباقات والدورات.
+ * - الدعم الأكاديمي: studentsPaid من AcademicSupportFinanceReportService.
+ * - الدخل الكامل: مجموعهما.
  */
 class PlatformNetProfitService
 {
@@ -46,7 +51,12 @@ class PlatformNetProfitService
             'currency' => Employee::BASE_CURRENCY,
             'filters' => ['from' => $from->toDateString(), 'to' => $to->toDateString()],
             'totals' => [
+                'paymentsIncome' => $sum('paymentsIncome'),
+                'supportIncome' => $sum('supportIncome'),
+                'totalIncome' => $sum('totalIncome'),
                 'sessionsProfit' => $sum('sessionsProfit'),
+                'teacherAbsentProfit' => $sum('teacherAbsentProfit'),
+                'studentNoShowProfit' => $sum('studentNoShowProfit'),
                 'supportProfit' => $sum('supportProfit'),
                 'totalProfit' => $sum('totalProfit'),
                 'salaries' => $sum('salaries'),
@@ -65,7 +75,15 @@ class PlatformNetProfitService
         $salaries = $this->payroll->report($month, $month, null)['summary']['netTotal'];
 
         $sessionsProfit = round((float) $sessions['platformRevenue'], 2);
+        // أجزاء من أرباح الحصص: صافي قيمة جلسات فائتة بلا تعويضية — غياب المعلم (تنتقل للمعلم إن
+        // أُنشئت تعويضية) وغياب الطلاب (بعد تعويض المعلم عنها)
+        $teacherAbsentProfit = round((float) $sessions['teacherAbsentRevenue'], 2);
+        $studentNoShowProfit = round((float) $sessions['studentNoShowRevenue'], 2);
         $supportProfit = round((float) $support['platformAmount'], 2);
+        $paymentsIncome = (float) Payment::where('status', 'paid')
+            ->whereNull('support_package_purchase_id')
+            ->whereBetween('paid_at', [$from, $to])
+            ->sum('amount');
         $totalProfit = round($sessionsProfit + $supportProfit, 2);
 
         return [
@@ -74,7 +92,12 @@ class PlatformNetProfitService
             'to' => $to->toDateString(),
             'sessionsCount' => (int) $sessions['sessionsCount'],
             'supportPurchasesCount' => (int) $support['purchasesCount'],
+            'paymentsIncome' => round($paymentsIncome, 2),
+            'supportIncome' => round((float) $support['studentsPaid'], 2),
+            'totalIncome' => round($paymentsIncome + (float) $support['studentsPaid'], 2),
             'sessionsProfit' => $sessionsProfit,
+            'teacherAbsentProfit' => $teacherAbsentProfit,
+            'studentNoShowProfit' => $studentNoShowProfit,
             'supportProfit' => $supportProfit,
             'totalProfit' => $totalProfit,
             'salaries' => round((float) $salaries, 2),

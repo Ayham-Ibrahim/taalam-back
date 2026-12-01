@@ -88,6 +88,8 @@ class ClassSessionResource extends JsonResource
                 'reason' => $pendingRescheduleRequest->reason,
                 'counterparty_response' => $pendingRescheduleRequest->counterparty_response,
                 'counterparty_deadline' => $pendingRescheduleRequest->counterparty_deadline,
+                // مهلة الرد كما يراها الطرف الآخر = بداية الجلسة
+                'respond_until' => $pendingRescheduleRequest->respondUntil(),
                 'awaiting_my_response' => $this->awaitingResponseFrom($user, $pendingRescheduleRequest, $isAdmin),
             ] : null,
             // زر "اقتراح موعد تعويضي" لطرفي جلسة فردية فائتة غاب عنها المعلم (السياسة: تعويض
@@ -128,8 +130,7 @@ class ClassSessionResource extends JsonResource
      */
     private function awaitingResponseFrom(?User $user, RescheduleRequest $request, bool $isAdmin): bool
     {
-        if (! $user || $isAdmin || $user->id === $request->requested_by
-            || $request->counterparty_response !== 'pending' || ! $request->counterparty_deadline?->isFuture()) {
+        if (! $user || $isAdmin || $user->id === $request->requested_by || ! $request->awaitsCounterpartyResponse()) {
             return false;
         }
 
