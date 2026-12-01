@@ -175,6 +175,28 @@ class SupporterPayoutTest extends TestCase
         $this->assertSame(1, EmployeeSalary::where('month', '2026-11')->count());
     }
 
+    /** الزر الموحّد يولّد للشهر المختار فقط: اشتراك شهر آخر يبقى لتوليد شهره */
+    public function test_unified_button_generates_supporters_of_the_chosen_month_only(): void
+    {
+        $package = $this->createPackage($this->createSupporter('سارة'), 1000, 60);
+        $october = $this->purchase($package, '2026-10-20 10:00');
+        $this->purchase($package, '2026-11-10 10:00');
+        $token = User::factory()->admin()->create()->createToken('t')->plainTextToken;
+
+        $this->as($token)->postJson('/api/finance/payouts/generate', ['month' => '2026-11'])
+            ->assertJsonPath('data.supporters', 1);
+
+        $november = SupporterPayout::sole();
+        $this->assertSame(1, $november->purchases_count);
+        $this->assertSame('2026-11-01', $november->period_start->toDateString());
+
+        $this->as($token)->postJson('/api/finance/payouts/generate', ['month' => '2026-10'])
+            ->assertJsonPath('data.supporters', 1);
+
+        $this->assertNotNull($october->fresh()->supporterPayoutItem);
+        $this->assertSame('2026-10-31', SupporterPayout::latest('id')->first()->period_end->toDateString());
+    }
+
     /** عملة بلا سعر صرف ترفض التوليد كله قبل إنشاء أي كشف — لا معلمين/داعمين مولَّدين وحدهم */
     public function test_missing_exchange_rate_rejects_the_whole_generation(): void
     {

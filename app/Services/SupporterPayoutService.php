@@ -21,25 +21,26 @@ class SupporterPayoutService
     /**
      * زر توليد المستحقات: كشف لكل داعم بكل اشتراكاته المؤكَّدة غير المصروفة حتى لحظة الضغط. داعم بلا
      * مستحق موجب يُتخطى. آمن التكرار، ومعاملة وقفل مستقلان لكل داعم كـ PayoutService::generateAll.
+     * $from: اشتراكات الفترة [$from، $until] وحدها (توليد شهر محدد).
      *
      * @return int عدد الكشوف المُنشأة
      */
-    public function generateAll(?Carbon $until = null): int
+    public function generateAll(?Carbon $until = null, ?Carbon $from = null): int
     {
         $until ??= now();
 
-        $supporterIds = $this->unpaidPurchases($until)
+        $supporterIds = $this->unpaidPurchases($until, $from)
             ->distinct()
             ->pluck('academic_supporter_id');
 
         $created = 0;
 
         foreach ($supporterIds as $supporterId) {
-            $payout = DB::transaction(function () use ($supporterId, $until) {
+            $payout = DB::transaction(function () use ($supporterId, $until, $from) {
                 // القفل قبل أي قراءة — توليدان متزامنان لنفس الداعم يُنفَّذان بالتتابع (راجع PayoutService)
                 AcademicSupporter::withTrashed()->whereKey($supporterId)->lockForUpdate()->first();
 
-                return $this->createPayout($supporterId, $until);
+                return $this->createPayout($supporterId, $until, $from);
             });
 
             if ($payout) {
@@ -51,9 +52,9 @@ class SupporterPayoutService
     }
 
     /** null: لا مستحق موجب لهذا الداعم */
-    private function createPayout(int $supporterId, Carbon $until): ?SupporterPayout
+    private function createPayout(int $supporterId, Carbon $until, ?Carbon $from): ?SupporterPayout
     {
-        $purchases = $this->unpaidPurchases($until)
+        $purchases = $this->unpaidPurchases($until, $from)
             ->where('academic_supporter_id', $supporterId)
             ->with(['supportPackage' => fn ($q) => $q->withTrashed()])
             ->orderBy('confirmed_at')
@@ -75,7 +76,7 @@ class SupporterPayoutService
 
         $payout = SupporterPayout::create([
             'academic_supporter_id' => $supporterId,
-            'period_start' => $purchases->first()->confirmed_at->toDateString(),
+            'period_start' => ($from ?? $purchases->first()->confirmed_at)->toDateString(),
             'period_end' => $until->toDateString(),
             'purchases_count' => $items->count(),
             'gross_amount' => $gross,
@@ -93,12 +94,13 @@ class SupporterPayoutService
         return $payout;
     }
 
-    /** اشتراكات مؤكَّدة حتى $until لم تدخل أي كشف */
-    private function unpaidPurchases(Carbon $until)
+    /** اشتراكات مؤكَّدة حتى $until (ومن $from إن وُجد) لم تدخل أي كشف */
+    private function unpaidPurchases(Carbon $until, ?Carbon $from = null)
     {
         return SupportPackagePurchase::query()
             ->where('status', 'confirmed')
             ->where('confirmed_at', '<=', $until)
+            ->when($from, fn ($q) => $q->where('confirmed_at', '>=', $from))
             ->whereDoesntHave('supporterPayoutItem');
     }
 

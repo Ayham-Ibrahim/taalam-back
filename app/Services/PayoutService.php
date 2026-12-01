@@ -29,16 +29,21 @@ class PayoutService
      * كشف لكل معلم بكل جلساته المكتملة غير المصروفة حتى لحظة الضغط، أياً كان تاريخها، وتسوياته
      * المستحقة. معلم بلا مستحق موجب يُتخطى بلا كشف. آمن التكرار: ضغطة ثانية لا تجد إلا ما اكتمل
      * بعد الأولى. معاملة وقفل مستقلان لكل معلم — ضغطتان متزامنتان لا تصرفان نفس الجلسة مرتين.
+     * $from: جلسات الفترة [$from، $until] وحدها (توليد شهر محدد من صفحة المستحقات المالية).
      *
      * @return int عدد الكشوف المُنشأة
      */
-    public function generateAll(?Carbon $until = null): int
+    public function generateAll(?Carbon $until = null, ?Carbon $from = null): int
     {
         $until ??= now();
 
         $teacherIds = ClassSession::query()
             ->where('status', 'completed')
-            ->where('scheduled_at', '<=', $until)
+            ->when(
+                $from === null,
+                fn ($q) => $q->where('scheduled_at', '<=', $until),
+                fn ($q) => $q->whereBetween('scheduled_at', [$from->copy()->startOfDay(), $until->copy()->endOfDay()]),
+            )
             ->distinct()
             ->pluck('teacher_id');
 
@@ -46,7 +51,7 @@ class PayoutService
 
         foreach (Teacher::whereIn('id', $teacherIds)->get() as $teacher) {
             try {
-                $this->generateForPeriod($teacher, null, $until);
+                $this->generateForPeriod($teacher, $from, $until);
                 $created++;
             } catch (ValidationException) {
                 // لا مستحق موجب لهذا المعلم
