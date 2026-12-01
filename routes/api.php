@@ -13,6 +13,7 @@ use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\Booking\BookingController;
 use App\Http\Controllers\Booking\EnrollmentController;
+use App\Http\Controllers\Booking\FinanceBookingController;
 use App\Http\Controllers\Booking\GuestTrialBookingController;
 use App\Http\Controllers\Campaign\CampaignController;
 use App\Http\Controllers\Chat\ConversationController;
@@ -376,6 +377,9 @@ Route::middleware('auth:sanctum')->group(function () {
     // كان يُنتج كشوفاً متداخلة ومتكررة لنفس المعلم بفترات مختلفة.
     Route::post('payouts/generate', [PayoutController::class, 'generate']);
     Route::post('payouts/{payout}/mark-paid', [PayoutController::class, 'markPaid']);
+
+    // صفحة الحجوزات والمدفوعات: حجوزات الحصص + اشتراكات الدعم الأكاديمي بترقيم صفحات موحّد من السيرفر
+    Route::get('finance/bookings', [FinanceBookingController::class, 'index']);
 
     // زر التوليد الموحّد في صفحة المستحقات المالية: المعلمون + الداعمون + رواتب شهر — FinancePayoutService
     Route::post('finance/payouts/generate', [FinancePayoutController::class, 'generate']);
