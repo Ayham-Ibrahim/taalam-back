@@ -59,7 +59,7 @@ class BigBlueButtonService
                 'duration' => (string) max(0, $durationMinutes),
                 'meetingExpireWhenLastUserLeftInMinutes' => (string) self::EXPIRE_WHEN_LAST_USER_LEFT_MINUTES,
                 // BBB يرسل تقرير الحضور هنا عند انتهاء الاجتماع (BbbAnalyticsCallbackController)
-                'meta_analytics-callback-url' => route('bbb.analytics-callback'),
+                'meta_analytics-callback-url' => route('bbb.analytics-callback', ['token' => $this->callbackToken($meetingId)]),
             ];
 
             if ($expireIfNoUserJoinedMinutes > 0) {
@@ -106,38 +106,19 @@ class BigBlueButtonService
     }
 
     /**
-     * تقرير BBB يصل موقّعاً بـ JWT (HS512 بسرّ BBB نفسه، وفيه exp فقط) في ترويسة Authorization —
-     * يُرفض أي طلب بلا توقيع صحيح أو منتهي الصلاحية، فلا يستطيع أحد تزوير تقرير حضور.
+     * رمز رابط تقرير BBB لكل اجتماع (HMAC لـ meetingID بسرّنا) — يُضاف للرابط في create ويعود معه
+     * التقرير. لا يُعتمد على JWT الذي يوقّعه BBB لأن سيرفر الاجتماع الفعلي يوقّعه بسرّ غير سرّنا.
      */
-    public function verifyCallbackToken(?string $token): bool
+    public function callbackToken(string $meetingId): string
     {
-        $secret = (string) config('services.bbb.secret');
-        $parts = explode('.', (string) $token);
-
-        if ($secret === '' || count($parts) !== 3) {
-            return false;
-        }
-
-        [$header, $payload, $signature] = $parts;
-        $algorithm = match (json_decode($this->base64UrlDecode($header), true)['alg'] ?? null) {
-            'HS512' => 'sha512',
-            'HS384' => 'sha384',
-            'HS256' => 'sha256',
-            default => null,
-        };
-
-        if (! $algorithm || ! hash_equals(hash_hmac($algorithm, "{$header}.{$payload}", $secret, true), $this->base64UrlDecode($signature))) {
-            return false;
-        }
-
-        $expiresAt = json_decode($this->base64UrlDecode($payload), true)['exp'] ?? null;
-
-        return is_numeric($expiresAt) && (int) $expiresAt >= now()->timestamp;
+        return hash_hmac('sha256', "analytics-callback|{$meetingId}", (string) config('services.bbb.secret'));
     }
 
-    private function base64UrlDecode(string $value): string
+    /** الرمز يخص هذا الاجتماع بعينه — رمز اجتماع لا يصلح لتقرير اجتماع آخر */
+    public function verifyCallbackToken(?string $meetingId, ?string $token): bool
     {
-        return (string) base64_decode(strtr($value, '-_', '+/'), true);
+        return filled(config('services.bbb.secret')) && filled($meetingId) && filled($token)
+            && hash_equals($this->callbackToken($meetingId), $token);
     }
 
     /**
