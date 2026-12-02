@@ -2,8 +2,12 @@
 
 namespace App\Services;
 
+use App\Models\EmployeeSalary;
+use App\Models\Payout;
+use App\Models\SupporterPayout;
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * زر "توليد المستحقات" الموحّد في صفحة المستحقات المالية: كشوف المعلمين والمراكز، والداعمين
@@ -39,5 +43,45 @@ class FinancePayoutService
             'employees' => $employees,
             'month' => $month,
         ];
+    }
+
+    /**
+     * زر "تحديد الكل كمدفوع": كل الكشوف غير المدفوعة بفلتر شهر الصفحة (للمعلمين والداعمين: كشوف
+     * تتقاطع فترتها معه، وللرواتب: كشوف ذلك الشهر — نفس فلاتر القوائم والتصدير). scope تبويب واحد
+     * أو all للثلاثة. كل كشف عبر markPaid الخاصة بنوعه (قفلها وسجلّها كما في التحديد الفردي)،
+     * ومعاملة واحدة: فشلٌ في أي كشف لا يترك بعضها مدفوعاً.
+     *
+     * @return array{teachers: int, supporters: int, employees: int}
+     */
+    public function markAllPaid(string $scope, ?string $month, User $by): array
+    {
+        $includes = fn (string $tab) => $scope === 'all' || $scope === $tab;
+
+        return DB::transaction(function () use ($includes, $month, $by) {
+            $teachers = $includes('teachers')
+                ? Payout::where('status', 'pending')
+                    ->when($month, fn ($q) => $q->overlappingMonth($month))
+                    ->get()
+                    ->each(fn (Payout $payout) => $this->payouts->markPaid($payout))
+                : collect();
+
+            $supporters = $includes('supporters')
+                ? SupporterPayout::filter(['status' => SupporterPayout::STATUS_PENDING, 'month' => $month])
+                    ->get()
+                    ->each(fn (SupporterPayout $payout) => $this->supporterPayouts->markPaid($payout))
+                : collect();
+
+            $employees = $includes('employees')
+                ? EmployeeSalary::filter(['status' => EmployeeSalary::STATUS_PENDING, 'month' => $month])
+                    ->get()
+                    ->each(fn (EmployeeSalary $salary) => $this->payroll->markPaid($salary, $by))
+                : collect();
+
+            return [
+                'teachers' => $teachers->count(),
+                'supporters' => $supporters->count(),
+                'employees' => $employees->count(),
+            ];
+        });
     }
 }

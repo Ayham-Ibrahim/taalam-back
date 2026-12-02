@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Booking;
 
+use App\Exports\BookingsExport;
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\SupportPackagePurchase;
@@ -38,19 +39,19 @@ class FinanceBookingController extends Controller
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
-        $status = $request->input('status');
+        $statuses = BookingsExport::statusesFor($request->input('status'));
         $from = $request->input('date_from');
         $to = $request->input('date_to');
 
         $bookingRows = Booking::query()
             ->select('id', 'created_at', DB::raw("'booking' as kind"))
-            ->when(filled($status), fn ($q) => $q->where('status', $status))
+            ->when($statuses, fn ($q) => $q->whereIn('status', $statuses))
             ->createdBetween($from, $to)
             ->toBase();
 
         $supportRows = SupportPackagePurchase::query()
             ->select('id', 'created_at', DB::raw("'support' as kind"))
-            ->when(filled($status), fn ($q) => $q->where('status', $status))
+            ->when($statuses, fn ($q) => $q->whereIn('status', $statuses))
             ->createdBetween($from, $to)
             ->toBase();
 
@@ -93,6 +94,8 @@ class FinanceBookingController extends Controller
                     'provider_amount' => round((float) $b->teacher_amount, 2),
                     'platform_amount' => round((float) $b->platform_amount, 2),
                     'status' => $b->status,
+                    // حجز أنشأه الأدمن مؤكَّداً فوراً بلا دفع عبر Stripe (BookingService::createManualBooking)
+                    'is_manual' => (bool) $b->is_manual,
                     'created_at' => $b->created_at,
                     'confirmed_at' => $b->confirmed_at,
                 ];
@@ -111,6 +114,7 @@ class FinanceBookingController extends Controller
                 'provider_amount' => round($p->supporterAmount(), 2),
                 'platform_amount' => round((float) $p->amount - $p->supporterAmount(), 2),
                 'status' => $p->status,
+                'is_manual' => false,
                 'created_at' => $p->created_at,
                 'confirmed_at' => $p->confirmed_at,
             ];

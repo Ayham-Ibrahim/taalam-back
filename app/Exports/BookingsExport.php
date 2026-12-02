@@ -27,6 +27,17 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
         'expired' => 'منتهي',
     ];
 
+    /** قيم فلتر تجمع أكثر من حالة — "paid" = كل ما دُفع فعلاً (مؤكد + مكتمل) */
+    public const STATUS_GROUPS = [
+        'paid' => ['confirmed', 'completed'],
+    ];
+
+    /** حالات قيمة فلتر الحالة (مفردة أو مجموعة) — null بلا فلتر */
+    public static function statusesFor(?string $status): ?array
+    {
+        return filled($status) ? (self::STATUS_GROUPS[$status] ?? [$status]) : null;
+    }
+
     public function __construct(private readonly array $filters = []) {}
 
     public function title(): string
@@ -44,7 +55,7 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
                 'student:id,user_id',
                 'student.user:id,name',
             ])
-            ->when(! empty($this->filters['status']), fn ($q) => $q->where('status', $this->filters['status']))
+            ->when(self::statusesFor($this->filters['status'] ?? null), fn ($q, $statuses) => $q->whereIn('status', $statuses))
             ->createdBetween($this->filters['date_from'] ?? null, $this->filters['date_to'] ?? null)
             ->latest();
     }
@@ -65,6 +76,7 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
             'الحالة',
             'تاريخ الحجز',
             'تاريخ الدفع',
+            'طريقة الدفع',
         ];
     }
 
@@ -84,6 +96,12 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
             self::STATUS_LABELS[$booking->status] ?? $booking->status,
             $booking->created_at?->format('Y-m-d H:i'),
             $booking->confirmed_at?->format('Y-m-d H:i'),
+            // الحجز اليدوي مؤكَّد فوراً من الأدمن بلا دفع عبر الموقع (BookingService::createManualBooking)
+            match (true) {
+                (bool) $booking->is_manual => 'يدوي من الأدمن',
+                $booking->confirmed_at !== null => 'إلكتروني',
+                default => null,
+            },
         ];
     }
 

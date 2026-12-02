@@ -70,7 +70,7 @@ class BookingController extends Controller
         $this->authorize('export', Booking::class);
 
         $request->validate([
-            'status' => ['nullable', 'in:'.implode(',', array_keys(BookingsExport::STATUS_LABELS))],
+            'status' => ['nullable', 'in:'.implode(',', [...array_keys(BookingsExport::STATUS_LABELS), ...array_keys(BookingsExport::STATUS_GROUPS)])],
             ...self::DATE_FILTER_RULES,
         ]);
 

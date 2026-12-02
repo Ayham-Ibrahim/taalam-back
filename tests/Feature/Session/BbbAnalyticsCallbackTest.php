@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
-/** تقرير BBB بعد انتهاء الاجتماع (meta_analytics-callback-url): يُطلب في create ويُحفظ بتوقيع صحيح فقط */
+/** تقرير BBB بعد انتهاء الاجتماع (meta_analytics-callback-url): يُطلب في create ويُحفظ برمز اجتماعه فقط */
 class BbbAnalyticsCallbackTest extends TestCase
 {
     use RefreshDatabase;
@@ -35,17 +35,20 @@ class BbbAnalyticsCallbackTest extends TestCase
 
         app(BigBlueButtonService::class)->createMeeting('m-1', 'Room', 'ap', 'mp');
 
+        $token = app(BigBlueButtonService::class)->callbackToken('m-1');
+
         Http::assertSent(fn ($request) => str_contains($request->url(), '/create?')
-            && str_contains(urldecode($request->url()), 'meta_analytics-callback-url='.route('bbb.analytics-callback')));
+            && str_contains(urldecode($request->url()), 'meta_analytics-callback-url='.route('bbb.analytics-callback', ['token' => $token])));
     }
 
-    public function test_a_report_without_a_valid_signature_is_rejected(): void
+    public function test_a_report_without_its_meeting_token_is_rejected(): void
     {
         $payload = $this->payload($this->createSession());
 
         $this->postJson('/api/webhooks/bbb/analytics', $payload)->assertStatus(401);
-        $this->postJson('/api/webhooks/bbb/analytics', $payload, ['Authorization' => 'Bearer '.$this->token(secret: 'wrong')])->assertStatus(401);
-        $this->postJson('/api/webhooks/bbb/analytics', $payload, ['Authorization' => 'Bearer '.$this->token(expiresIn: -60)])->assertStatus(401);
+        $this->postJson('/api/webhooks/bbb/analytics?token=wrong', $payload)->assertStatus(401);
+        // رمز اجتماع آخر لا يصلح لهذا التقرير
+        $this->postJson($this->url('other-meeting'), $payload)->assertStatus(401);
 
         $this->assertDatabaseCount('session_attendance_reports', 0);
     }
@@ -55,9 +58,9 @@ class BbbAnalyticsCallbackTest extends TestCase
         $session = $this->createSession();
         $payload = $this->payload($session);
 
-        $this->postJson('/api/webhooks/bbb/analytics', $payload, ['Authorization' => 'Bearer '.$this->token()])->assertOk();
+        $this->postJson($this->url($session->bbb_meeting_id), $payload)->assertOk();
         // إعادة إرسال نفس الاجتماع تُحدّث صفه لا تكرره
-        $this->postJson('/api/webhooks/bbb/analytics', $payload, ['Authorization' => 'Bearer '.$this->token()])->assertOk();
+        $this->postJson($this->url($session->bbb_meeting_id), $payload)->assertOk();
 
         $this->assertDatabaseCount('session_attendance_reports', 1);
         $report = $session->attendanceReports()->first();
@@ -69,7 +72,7 @@ class BbbAnalyticsCallbackTest extends TestCase
     {
         $payload = ['meeting_id' => 'unknown'] + $this->payload($this->createSession());
 
-        $this->postJson('/api/webhooks/bbb/analytics', $payload, ['Authorization' => 'Bearer '.$this->token()])->assertOk();
+        $this->postJson($this->url('unknown'), $payload)->assertOk();
 
         $this->assertDatabaseCount('session_attendance_reports', 0);
     }
@@ -100,13 +103,10 @@ class BbbAnalyticsCallbackTest extends TestCase
         ];
     }
 
-    private function token(string $secret = self::SECRET, int $expiresIn = 86400): string
+    /** رابط التقرير كما أُعطي لـ BBB في create */
+    private function url(string $meetingId): string
     {
-        $encode = fn (string $value) => rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
-        $header = $encode(json_encode(['typ' => 'JWT', 'alg' => 'HS512']));
-        $payload = $encode(json_encode(['exp' => now()->timestamp + $expiresIn]));
-
-        return "{$header}.{$payload}.".$encode(hash_hmac('sha512', "{$header}.{$payload}", $secret, true));
+        return route('bbb.analytics-callback', ['token' => app(BigBlueButtonService::class)->callbackToken($meetingId)], false);
     }
 
     private function createSession(): ClassSession
