@@ -77,4 +77,10 @@ class ClassSessionPolicy
     {
         return $user->isAdmin();
     }
+
+    /** تفاصيل الحضور من تقرير BBB (مراقبة) — للأدمن وحده. */
+    public function viewAttendanceReport(User $user, ClassSession $session): bool
+    {
+        return $user->isAdmin();
+    }
 }

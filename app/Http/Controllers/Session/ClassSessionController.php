@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\BookingService;
 use App\Services\PayoutService;
 use App\Services\RescheduleService;
+use App\Services\SessionAttendanceReportService;
 use App\Services\SessionJoinLogService;
 use App\Services\SessionService;
 use Illuminate\Http\Request;
@@ -68,7 +69,7 @@ class ClassSessionController extends Controller
             // has_makeup: زر "إنشاء جلسة تعويضية" لدى الأدمن، و"اقتراح موعد تعويضي" لطرفي الجلسة،
             // يختفيان بعد إنشائها (تعويضية واحدة لكل جلسة) — ضمن نفس الاستعلام لا استعلام لكل جلسة
             ->withExists('makeupSessions as has_makeup')
-            ->when($request->user()->isAdmin(), fn ($q) => $q->with([self::JOIN_LOGS_RELATION, ...self::STUDENT_TIMEZONE_RELATIONS]))
+            ->when($request->user()->isAdmin(), fn ($q) => $q->with([self::JOIN_LOGS_RELATION, 'attendanceReports', ...self::STUDENT_TIMEZONE_RELATIONS]))
             // المعلم: هل دخل هو والطالب — يحدد ظهور زر "نسخ رابط التقييم" بالجدول. علَمان فقط (لا
             // سجل الانضمام نفسه، فهو لصفحة التفاصيل)، محسوبان ضمن نفس الاستعلام لا استعلام لكل جلسة
             ->when($request->user()->isTeacher(), fn ($q) => $q->withExists([
@@ -371,5 +372,16 @@ class ClassSessionController extends Controller
         $session->load([...self::eagerLoad(), self::JOIN_LOGS_RELATION]);
 
         return $this->success(new ClassSessionResource($session), 'تم تسجيل الحضور');
+    }
+
+    /**
+     * تفاصيل حضور الجلسة من تقارير BBB (مراقبة فقط — لا أثر على نتيجتها أو المستحقات) — null إن
+     * لم يصل تقرير لموعدها الحالي. راجع SessionAttendanceReportService::monitor.
+     */
+    public function attendanceReport(ClassSession $session, SessionAttendanceReportService $reports)
+    {
+        $this->authorize('viewAttendanceReport', $session);
+
+        return $this->success($reports->monitor($session->load('attendanceReports')));
     }
 }

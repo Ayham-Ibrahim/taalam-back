@@ -163,7 +163,11 @@ class SessionJoinLogTest extends TestCase
 
     private function mockRoomExists(): void
     {
-        $this->mock(BigBlueButtonService::class, fn ($mock) => $mock->shouldReceive('meetingExists')->andReturn(true));
+        $this->mock(BigBlueButtonService::class, function ($mock) {
+            $mock->shouldReceive('meetingExists')->andReturn(true);
+            // الأدمن يأخذ رابطاً خاصاً بـ userID=admin (SessionService::resolveJoinUrl و join_url_admin)
+            $mock->shouldReceive('buildAdminJoinUrl')->andReturn('https://bbb.example.com/join?admin');
+        });
     }
 
     private function createVerifiedTeacher(): array

@@ -6,6 +6,8 @@ use App\Models\ClassSession;
 use App\Models\RescheduleRequest;
 use App\Models\SessionJoinLog;
 use App\Models\User;
+use App\Services\BigBlueButtonService;
+use App\Services\SessionAttendanceReportService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\URL;
@@ -72,6 +74,13 @@ class ClassSessionResource extends JsonResource
             'recording_url' => $this->recording_url,
             // تقارير الجلسة PDF من BBB (واحد لكل مرة فُتحت فيها غرفتها) — للأدمن فقط
             'bbb_report_urls' => $this->when($isAdmin, fn () => $this->bbb_report_urls ?? []),
+            // نتيجة الحضور كما يراها تقرير BBB (مراقبة فقط) — null إن لم يصل تقرير. للأدمن في القائمة فقط
+            'report_monitor' => $this->when(
+                $isAdmin && $this->relationLoaded('attendanceReports'),
+                fn () => ($monitor = app(SessionAttendanceReportService::class)->monitor($this->resource))
+                    ? ['outcome' => $monitor['outcome'], 'reason' => $monitor['reason']]
+                    : null,
+            ),
             'has_pending_reschedule_request' => (bool) $pendingRescheduleRequest,
             'pending_reschedule_request_status' => $pendingRescheduleRequest?->status,
             'pending_reschedule_request_created_at' => $pendingRescheduleRequest?->created_at,
@@ -104,6 +113,13 @@ class ClassSessionResource extends JsonResource
                 fn () => \App\Models\SessionQualityRating::frontendPath($this->resource->ensureQualityRatingToken()),
             ),
             'join_url_teacher' => $isTeacher ? $this->join_url_teacher : null,
+            // دخول الأدمن مشرفاً بلا أن يُحسب معلماً في تقرير BBB — بدل رابط المعلم
+            'join_url_admin' => $this->when(
+                $isAdmin,
+                fn () => $this->bbb_meeting_id && $this->bbb_moderator_pw
+                    ? app(BigBlueButtonService::class)->buildAdminJoinUrl($this->bbb_meeting_id, $this->bbb_moderator_pw)
+                    : null,
+            ),
             'join_url_student' => $isStudent ? $this->join_url_student : null,
             // ما يفتحه زر "انضم" فعلاً: رابط عادي يمرّ عبر المنصة (joinRedirect) فيتحقق من
             // الموعد، ويُنشئ الغرفة إن حذفها BBB، ويسجّل الحضور ثم يحوّل لـ BBB — بلا
