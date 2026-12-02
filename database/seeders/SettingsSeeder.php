@@ -146,6 +146,14 @@ class SettingsSeeder extends Seeder
                 'description' => 'لم يدخل المعلم خلال هذه الدقائق من بداية الجلسة — غياب المعلم ولا مستحق له، ولو دخل بعدها. دخل المعلم في المهلة ولم يدخل أي طالب خلالها — غياب الطلاب ويُصرف للمعلم نسبة التعويض، ولو دخل طالب بعدها',
             ],
             [
+                'key' => 'attendance_min_overlap_minutes',
+                'value' => '10',
+                'type' => 'integer',
+                'group' => 'attendance',
+                'label_ar' => 'أقل مدة التقاء المعلم بالطالب (دقيقة) — تقرير BBB',
+                'description' => 'مراقبة فقط: التقى المعلم والطالب في الغرفة أقل من هذه المدة (اتفقا على الإلغاء) — يُعرض غياب المعلم في مراقبة تقرير BBB',
+            ],
+            [
                 'key' => 'student_no_show_teacher_compensation_percent',
                 'value' => '0',
                 'type' => 'decimal',

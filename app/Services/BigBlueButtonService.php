@@ -16,6 +16,12 @@ use Throwable;
 class BigBlueButtonService
 {
     /**
+     * دخول الأدمن: مشرف كالمعلم، فيُميَّز بـ userID ثابت يظهر في تقرير BBB (ext_user_id) ويُستبعد
+     * من مراقبة الحضور (SessionAttendanceReportService). روابط المعلم والطالب نفسها بلا userID.
+     */
+    public const ADMIN_USER_ID = 'admin';
+
+    /**
      * مهلة حذف الغرفة بعد خروج آخر مشارك — افتراضي BBB دقيقة واحدة فقط، فكان انقطاع
      * إنترنت قصير للطرفين معاً يُنهي الغرفة ويُظهر "الاجتماع انتهى" عند العودة.
      */
@@ -83,13 +89,20 @@ class BigBlueButtonService
         }
     }
 
-    public function buildJoinUrl(string $meetingId, string $password, string $fullName = 'Guest'): string
+    public function buildJoinUrl(string $meetingId, string $password, string $fullName = 'Guest', ?string $userId = null): string
     {
-        return $this->signedUrl('join', [
+        return $this->signedUrl('join', array_filter([
             'meetingID' => $meetingId,
             'fullName' => $fullName,
             'password' => $password,
-        ]);
+            'userID' => $userId,
+        ], fn ($value) => $value !== null));
+    }
+
+    /** رابط دخول الأدمن مشرفاً — لا يُحسب معلماً في تقرير BBB (ADMIN_USER_ID) */
+    public function buildAdminJoinUrl(string $meetingId, string $moderatorPassword): string
+    {
+        return $this->buildJoinUrl($meetingId, $moderatorPassword, 'Admin', self::ADMIN_USER_ID);
     }
 
     /**

@@ -96,8 +96,14 @@ class SessionService
      */
     public function resolveJoinUrl(ClassSession $session, User $user): array
     {
-        $isTeacher = $user->isAdmin() || $user->loadMissing('teacher')->teacher?->id === $session->teacher_id;
+        $isSessionTeacher = $user->loadMissing('teacher')->teacher?->id === $session->teacher_id;
+        $isTeacher = $user->isAdmin() || $isSessionTeacher;
         $joinUrl = $isTeacher ? $session->join_url_teacher : $session->join_url_student;
+
+        // الأدمن يدخل مشرفاً بـ userID خاص فلا يُحسب معلماً في تقرير BBB
+        if ($user->isAdmin() && ! $isSessionTeacher && $joinUrl && $session->bbb_meeting_id && $session->bbb_moderator_pw) {
+            $joinUrl = $this->bbb->buildAdminJoinUrl($session->bbb_meeting_id, $session->bbb_moderator_pw);
+        }
 
         if (! $joinUrl || ! $session->bbb_meeting_id) {
             return ['joinable' => false, 'message' => 'لم يتم إعداد رابط الجلسة بعد، يرجى المحاولة لاحقاً أو التواصل مع الدعم.'];
