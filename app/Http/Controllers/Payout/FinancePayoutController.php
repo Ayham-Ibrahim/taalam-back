@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Payout;
 use App\Exports\FinancePayoutsExport;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Employee\GeneratePayrollRequest;
+use App\Http\Requests\Payout\MarkAllPayoutsPaidRequest;
 use App\Models\Payout;
 use App\Services\FinancePayoutService;
 use Illuminate\Http\Request;
@@ -34,6 +35,23 @@ class FinancePayoutController extends Controller
                 ? "تم توليد {$result['teachers']} كشف للمعلمين، و{$result['supporters']} للداعمين، و{$result['employees']} كشف راتب لشهر {$result['month']}"
                 : 'لا توجد مستحقات جديدة لتوليدها',
             $total > 0 ? 201 : 200,
+        );
+    }
+
+    /** زر "تحديد الكل كمدفوع": تبويب واحد أو الثلاثة (scope) بفلتر الشهر — FinancePayoutService::markAllPaid */
+    public function markAllPaid(MarkAllPayoutsPaidRequest $request)
+    {
+        $result = $this->service->markAllPaid(
+            $request->validated('scope'),
+            $request->validated('month'),
+            $request->user(),
+        );
+
+        $total = $result['teachers'] + $result['supporters'] + $result['employees'];
+
+        return $this->success(
+            $result,
+            $total > 0 ? "تم تحديد {$total} كشف كمدفوع" : 'لا توجد كشوف غير مدفوعة بهذا الفلتر',
         );
     }
 

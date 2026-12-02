@@ -388,6 +388,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // زر التوليد الموحّد في صفحة المستحقات المالية: المعلمون + الداعمون + رواتب شهر — FinancePayoutService
     Route::post('finance/payouts/generate', [FinancePayoutController::class, 'generate']);
+    // تحديد كل الكشوف غير المدفوعة كمدفوعة بفلتر الشهر — تبويب واحد أو الثلاثة (scope)
+    Route::post('finance/payouts/mark-paid', [FinancePayoutController::class, 'markAllPaid']);
     // التصدير الشامل: ملف بثلاث أوراق (المعلمون، الداعمون، الرواتب) بفلاتر الصفحة المشتركة
     Route::get('finance/payouts/export', [FinancePayoutController::class, 'export']);
 
