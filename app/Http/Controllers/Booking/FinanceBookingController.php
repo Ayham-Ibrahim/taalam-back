@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Booking;
 
+use App\Exports\BookingsExport;
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\SupportPackagePurchase;
@@ -38,19 +39,19 @@ class FinanceBookingController extends Controller
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
-        $status = $request->input('status');
+        $statuses = BookingsExport::statusesFor($request->input('status'));
         $from = $request->input('date_from');
         $to = $request->input('date_to');
 
         $bookingRows = Booking::query()
             ->select('id', 'created_at', DB::raw("'booking' as kind"))
-            ->when(filled($status), fn ($q) => $q->where('status', $status))
+            ->when($statuses, fn ($q) => $q->whereIn('status', $statuses))
             ->createdBetween($from, $to)
             ->toBase();
 
         $supportRows = SupportPackagePurchase::query()
             ->select('id', 'created_at', DB::raw("'support' as kind"))
-            ->when(filled($status), fn ($q) => $q->where('status', $status))
+            ->when($statuses, fn ($q) => $q->whereIn('status', $statuses))
             ->createdBetween($from, $to)
             ->toBase();
 

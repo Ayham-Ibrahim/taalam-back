@@ -39,7 +39,7 @@ class SupportPackagePurchasesExport implements FromQuery, ShouldAutoSize, WithEv
                 'academicSupporter' => fn ($q) => $q->withTrashed()->with('user:id,name'),
                 'supportPackage' => fn ($q) => $q->withTrashed(),
             ])
-            ->when(! empty($this->filters['status']), fn ($q) => $q->where('status', $this->filters['status']))
+            ->when(BookingsExport::statusesFor($this->filters['status'] ?? null), fn ($q, $statuses) => $q->whereIn('status', $statuses))
             ->createdBetween($this->filters['date_from'] ?? null, $this->filters['date_to'] ?? null)
             ->latest();
     }
