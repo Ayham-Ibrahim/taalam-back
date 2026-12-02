@@ -833,9 +833,14 @@ class SessionService
     private const REPORT_LOOKUP_CHUNK = 50;
 
     /**
-     * روابط تقرير الجلسة PDF (BigBlueButtonService::getReportPdfUrls) للجلسات المنتهية بلا تقرير بعد.
+     * روابط تقرير الجلسة PDF (BigBlueButtonService::getMeetingReports) للجلسات المنتهية.
      * يُولَّد التقرير مع معالجة التسجيل على BBB، فيُستقصى دورياً ضمن نافذة البحث كالتسجيل
      * (fetchAvailableRecordings)، وبلا نافذة لجلب تقارير الجلسات القديمة (sessions:fetch-bbb-reports).
+     *
+     * تُحفظ تقارير الاجتماعات التي تتقاطع مع موعد الجلسة فقط (من فتح الانضمام حتى نهايتها):
+     * الغرفة تُنشأ على BBB عند الحجز فيغلقها بعد دقائق لأن أحداً لم يدخل، وبعد تغيير الموعد
+     * يبقى اجتماع الموعد القديم — ولكل منها تقرير مستقل لا يخص الجلسة. ويُعاد فحص الجلسات
+     * التي لها تقرير أيضاً، فتقرير الجلسة الفعلية قد يجهز بعد تقرير اجتماع سابق لها.
      */
     public function fetchAvailableReports(bool $withinLookupWindow = true): int
     {
@@ -844,16 +849,28 @@ class SessionService
 
         ClassSession::query()
             ->whereNotNull('bbb_meeting_id')
-            ->whereNull('bbb_report_urls')
             ->whereRaw('DATE_ADD(scheduled_at, INTERVAL duration_min MINUTE) <= ?', [now()])
             ->when($withinLookupWindow, fn ($q) => $q->where('scheduled_at', '>=', now()->subDays($windowDays)))
-            ->select(['id', 'bbb_meeting_id'])
+            ->select(['id', 'bbb_meeting_id', 'scheduled_at', 'duration_min', 'bbb_report_urls'])
             ->chunkById(self::REPORT_LOOKUP_CHUNK, function ($sessions) use (&$updated) {
-                $reports = $this->bbb->getReportPdfUrls($sessions->pluck('bbb_meeting_id')->all());
+                $reports = $this->bbb->getMeetingReports($sessions->pluck('bbb_meeting_id')->all());
 
                 foreach ($sessions as $session) {
-                    if (! empty($reports[$session->bbb_meeting_id])) {
-                        $session->update(['bbb_report_urls' => $reports[$session->bbb_meeting_id]]);
+                    if (! isset($reports[$session->bbb_meeting_id])) {
+                        continue;
+                    }
+
+                    $windowStart = $session->scheduled_at->timestamp - self::EARLY_JOIN_MINUTES * 60;
+                    $windowEnd = $session->scheduled_at->timestamp + $session->duration_min * 60;
+
+                    $urls = collect($reports[$session->bbb_meeting_id])
+                        ->filter(fn (array $report) => $report['end'] >= $windowStart && $report['start'] <= $windowEnd)
+                        ->pluck('url')
+                        ->values()
+                        ->all();
+
+                    if ($urls !== ($session->bbb_report_urls ?? [])) {
+                        $session->update(['bbb_report_urls' => $urls]);
                         $updated++;
                     }
                 }

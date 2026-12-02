@@ -251,14 +251,15 @@ class BigBlueButtonService
     }
 
     /**
-     * روابط تقرير الجلسة PDF (Learning Analytics) لكل meetingID — تنسيق report_pdf يضيفه
+     * تقارير الجلسة PDF (Learning Analytics) لكل meetingID — تنسيق report_pdf يضيفه
      * مشغّل خادم BBB (riadvice) لكل تسجيل منشور. للجلسة الواحدة أكثر من تسجيل إن أُعيد
      * إنشاء غرفتها (لكل مرة internal meeting مستقل وتقرير مستقل)، فالقيمة قائمة مرتّبة
-     * زمنياً. meetingID غائب = لا تقرير جاهز بعد. الملف عام برابطه (لا يحتاج توقيعاً).
+     * زمنياً مع وقت بداية ونهاية كل اجتماع (Unix ثوانٍ) ليُستبعد ما كان خارج موعد الجلسة.
+     * meetingID غائب = لا تقرير جاهز بعد. الملف عام برابطه (لا يحتاج توقيعاً).
      *
-     * @return array<string, list<string>>
+     * @return array<string, list<array{url: string, start: int, end: int}>>
      */
-    public function getReportPdfUrls(array $meetingIds): array
+    public function getMeetingReports(array $meetingIds): array
     {
         if (! $this->isConfigured() || empty($meetingIds)) {
             return [];
@@ -286,15 +287,19 @@ class BigBlueButtonService
 
                 foreach ($recording->playback->format as $format) {
                     if ((string) $format->type === 'report_pdf' && (string) $format->url !== '') {
-                        $reports[$meetingId][(int) $recording->startTime] = (string) $format->url;
+                        $reports[$meetingId][(int) $recording->startTime] = [
+                            'url' => (string) $format->url,
+                            'start' => intdiv((int) $recording->startTime, 1000),
+                            'end' => intdiv((int) $recording->endTime, 1000),
+                        ];
                     }
                 }
             }
 
-            return array_map(function (array $urls) {
-                ksort($urls);
+            return array_map(function (array $meetings) {
+                ksort($meetings);
 
-                return array_values($urls);
+                return array_values($meetings);
             }, $reports);
         } catch (Throwable $e) {
             Log::warning('bbb.get_report_pdfs_exception', ['meetingIds' => $meetingIds, 'message' => $e->getMessage()]);
