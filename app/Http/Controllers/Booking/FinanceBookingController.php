@@ -93,6 +93,8 @@ class FinanceBookingController extends Controller
                     'provider_amount' => round((float) $b->teacher_amount, 2),
                     'platform_amount' => round((float) $b->platform_amount, 2),
                     'status' => $b->status,
+                    // حجز أنشأه الأدمن مؤكَّداً فوراً بلا دفع عبر Stripe (BookingService::createManualBooking)
+                    'is_manual' => (bool) $b->is_manual,
                     'created_at' => $b->created_at,
                     'confirmed_at' => $b->confirmed_at,
                 ];
@@ -111,6 +113,7 @@ class FinanceBookingController extends Controller
                 'provider_amount' => round($p->supporterAmount(), 2),
                 'platform_amount' => round((float) $p->amount - $p->supporterAmount(), 2),
                 'status' => $p->status,
+                'is_manual' => false,
                 'created_at' => $p->created_at,
                 'confirmed_at' => $p->confirmed_at,
             ];

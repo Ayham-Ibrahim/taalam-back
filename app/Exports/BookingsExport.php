@@ -65,6 +65,7 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
             'الحالة',
             'تاريخ الحجز',
             'تاريخ الدفع',
+            'طريقة الدفع',
         ];
     }
 
@@ -84,6 +85,12 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
             self::STATUS_LABELS[$booking->status] ?? $booking->status,
             $booking->created_at?->format('Y-m-d H:i'),
             $booking->confirmed_at?->format('Y-m-d H:i'),
+            // الحجز اليدوي مؤكَّد فوراً من الأدمن بلا دفع عبر الموقع (BookingService::createManualBooking)
+            match (true) {
+                (bool) $booking->is_manual => 'يدوي من الأدمن',
+                $booking->confirmed_at !== null => 'إلكتروني',
+                default => null,
+            },
         ];
     }
 
