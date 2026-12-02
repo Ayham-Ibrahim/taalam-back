@@ -138,6 +138,12 @@ class ClassSession extends Model
         return $this->hasMany(SessionJoinLog::class);
     }
 
+    /** تقارير BBB بعد انتهاء كل اجتماع للجلسة — راجع SessionAttendanceReportService */
+    public function attendanceReports()
+    {
+        return $this->hasMany(SessionAttendanceReport::class)->orderBy('started_at');
+    }
+
     public function makeupForSession()
     {
         return $this->belongsTo(ClassSession::class, 'makeup_for_session_id');

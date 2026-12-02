@@ -44,6 +44,7 @@ use App\Http\Controllers\Report\StudentsReportController;
 use App\Http\Controllers\Report\TeacherSessionsReportController;
 use App\Http\Controllers\Reschedule\RescheduleRequestController;
 use App\Http\Controllers\Review\ReviewController;
+use App\Http\Controllers\Session\BbbAnalyticsCallbackController;
 use App\Http\Controllers\Session\ClassSessionController;
 use App\Http\Controllers\Session\PendingActionsController;
 use App\Http\Controllers\Session\SessionAttachmentController;
@@ -126,6 +127,9 @@ Route::get('class-sessions/{session}/join-redirect/{user}', [ClassSessionControl
 
 // Stripe يستدعي هذا المسار مباشرة — التحقق يتم عبر توقيع Stripe-Signature وليس Sanctum
 Route::post('webhooks/stripe', [PaymentWebhookController::class, 'stripe']);
+
+// تقرير حضور BBB عند انتهاء كل اجتماع — التحقق بتوقيع JWT من سرّ BBB وليس Sanctum
+Route::post('webhooks/bbb/analytics', BbbAnalyticsCallbackController::class)->name('bbb.analytics-callback');
 
 // بحث السوق العام، ملف المعلم العام، باقاته النشطة، وتقييماته — بلا مصادقة عمداً.
 // الحجز نفسه فقط يتطلب تسجيل الدخول (داخل مجموعة auth:sanctum أدناه).

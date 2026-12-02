@@ -52,6 +52,8 @@ class BigBlueButtonService
                 'record' => 'true',
                 'duration' => (string) max(0, $durationMinutes),
                 'meetingExpireWhenLastUserLeftInMinutes' => (string) self::EXPIRE_WHEN_LAST_USER_LEFT_MINUTES,
+                // BBB يرسل تقرير الحضور هنا عند انتهاء الاجتماع (BbbAnalyticsCallbackController)
+                'meta_analytics-callback-url' => route('bbb.analytics-callback'),
             ];
 
             if ($expireIfNoUserJoinedMinutes > 0) {
@@ -88,6 +90,41 @@ class BigBlueButtonService
             'fullName' => $fullName,
             'password' => $password,
         ]);
+    }
+
+    /**
+     * تقرير BBB يصل موقّعاً بـ JWT (HS512 بسرّ BBB نفسه، وفيه exp فقط) في ترويسة Authorization —
+     * يُرفض أي طلب بلا توقيع صحيح أو منتهي الصلاحية، فلا يستطيع أحد تزوير تقرير حضور.
+     */
+    public function verifyCallbackToken(?string $token): bool
+    {
+        $secret = (string) config('services.bbb.secret');
+        $parts = explode('.', (string) $token);
+
+        if ($secret === '' || count($parts) !== 3) {
+            return false;
+        }
+
+        [$header, $payload, $signature] = $parts;
+        $algorithm = match (json_decode($this->base64UrlDecode($header), true)['alg'] ?? null) {
+            'HS512' => 'sha512',
+            'HS384' => 'sha384',
+            'HS256' => 'sha256',
+            default => null,
+        };
+
+        if (! $algorithm || ! hash_equals(hash_hmac($algorithm, "{$header}.{$payload}", $secret, true), $this->base64UrlDecode($signature))) {
+            return false;
+        }
+
+        $expiresAt = json_decode($this->base64UrlDecode($payload), true)['exp'] ?? null;
+
+        return is_numeric($expiresAt) && (int) $expiresAt >= now()->timestamp;
+    }
+
+    private function base64UrlDecode(string $value): string
+    {
+        return (string) base64_decode(strtr($value, '-_', '+/'), true);
     }
 
     /**
