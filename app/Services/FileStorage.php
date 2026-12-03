@@ -102,7 +102,19 @@ class FileStorage
             $fileName = Str::random(32);
             $fileName = preg_replace('/[^A-Za-z0-9_\-]/', '', $fileName);
 
-            $path = $file->storeAs($folderName, $fileName.'.'.$extension, $disk);
+            if ($suffix === 'img') {
+                $resized = self::resizeImage($file->getRealPath(), $extension);
+            }
+
+            if (isset($resized) && $resized !== null) {
+                // تصغير حقيقي قبل التخزين (أفاتار/صور غاليري) — يقلّل حجم الملف المرسَل
+                // للمتصفح لاحقاً (راجع PageSpeed "تحسين عرض الصور")؛ يطبَّق فقط على رفعات
+                // جديدة من الآن فصاعداً، الملفات القديمة المخزَّنة لا تُمس إطلاقاً.
+                Storage::disk($disk)->put($folderName.'/'.$fileName.'.'.$extension, $resized);
+                $path = $folderName.'/'.$fileName.'.'.$extension;
+            } else {
+                $path = $file->storeAs($folderName, $fileName.'.'.$extension, $disk);
+            }
 
             if ($disk !== 's3') {
                 $expectedPath = Storage::disk($disk)->path($folderName.'/'.$fileName.'.'.$extension);
@@ -128,6 +140,69 @@ class FileStorage
         } catch (Exception $e) {
             self::throwValidationError('file', 'حدث خطأ أثناء معالجة الملف');
         }
+    }
+
+    /**
+     * يصغّر صورة مرفوعة (أفاتار/غاليري) إلى حد أقصى 640px لأطول ضلع إن كانت
+     * أكبر من ذلك — يغطي أكبر حجم عرض فعلي بالواجهة (دائرة الصورة الشخصية
+     * 260px) مضروباً بشاشات Retina. لا يكبّر صورة أصغر من الحد، ولا يغيّر
+     * امتداد الملف (jpeg يبقى jpeg، png يبقى png). يعيد null إن تعذّر التصغير
+     * (GD غير مفعّل على السيرفر، أو الصورة أصلاً أصغر من الحد، أو فشل فك
+     * ترميزها) فيُخزَّن الملف الأصلي كما هو دون أي تغيير في السلوك.
+     */
+    private static function resizeImage(string $sourcePath, string $extension): ?string
+    {
+        if (! function_exists('imagecreatefromstring')) {
+            return null;
+        }
+
+        $raw = file_get_contents($sourcePath);
+        $image = @imagecreatefromstring($raw);
+
+        if ($image === false) {
+            return null;
+        }
+
+        $maxDimension = 640;
+        $width = imagesx($image);
+        $height = imagesy($image);
+
+        if ($width <= $maxDimension && $height <= $maxDimension) {
+            imagedestroy($image);
+
+            return null;
+        }
+
+        $extension = strtolower($extension);
+        $isPng = $extension === 'png';
+
+        if ($isPng) {
+            imagealphablending($image, false);
+            imagesavealpha($image, true);
+        }
+
+        $ratio = min($maxDimension / $width, $maxDimension / $height);
+        $newWidth = max(1, (int) round($width * $ratio));
+        $newHeight = max(1, (int) round($height * $ratio));
+
+        $resized = imagescale($image, $newWidth, $newHeight);
+        imagedestroy($image);
+
+        if ($resized === false) {
+            return null;
+        }
+
+        if ($isPng) {
+            imagealphablending($resized, false);
+            imagesavealpha($resized, true);
+        }
+
+        ob_start();
+        $isPng ? imagepng($resized, null, 6) : imagejpeg($resized, null, 82);
+        $binary = ob_get_clean();
+        imagedestroy($resized);
+
+        return $binary ?: null;
     }
 
     /**

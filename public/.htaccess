@@ -23,3 +23,25 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+
+# تخزين مؤقت طويل للملفات الثابتة فقط (صور الأفاتار/الوثائق/الغاليري تحت
+# storage، وأي صورة أخرى بـpublic) — آمن لأن FileStorage::storeFile يولّد
+# اسم ملف عشوائي جديد لكل رفعة ولا يُعاد استخدامه أبداً (الرفع الجديد يحذف
+# القديم باسم مختلف تماماً)، فمحتوى أي رابط ثابت لا يتغيّر إطلاقاً بعد نشره.
+# لا علاقة لهذا بردود API (JSON) — تلك تمر عبر index.php ولا تطابقها هذه
+# الامتدادات، فتبقى كما هي بلا أي تخزين مؤقت.
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType image/jpeg "access plus 1 year"
+    ExpiresByType image/png "access plus 1 year"
+    ExpiresByType image/webp "access plus 1 year"
+    ExpiresByType image/svg+xml "access plus 1 year"
+    ExpiresByType application/pdf "access plus 1 year"
+    ExpiresByType font/woff2 "access plus 1 year"
+</IfModule>
+
+<IfModule mod_headers.c>
+    <FilesMatch "\.(jpg|jpeg|png|webp|svg|pdf|woff2)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
+</IfModule>

@@ -27,6 +27,8 @@ use App\Http\Controllers\Employee\EmployeeController;
 use App\Http\Controllers\Employee\EmployeePayrollController;
 use App\Http\Controllers\FavoriteController;
 use App\Http\Controllers\LegalPageController;
+use App\Http\Controllers\PageContentController;
+use App\Http\Controllers\SeoSettingController;
 use App\Http\Controllers\MetaController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\Package\AvailabilityController;
@@ -163,6 +165,12 @@ Route::middleware('throttle:register')->post('campaigns/{slug}/register', [Campa
 
 // سياسة الخصوصية والشروط والأحكام — قراءة عامة، التعديل محمي ضمن مجموعة auth:sanctum أدناه
 Route::get('legal-pages/{legalPage:slug}', [LegalPageController::class, 'show']);
+
+// نص السيو لكل صفحة — قراءة عامة، التعديل محمي ضمن مجموعة auth:sanctum أدناه
+Route::get('seo', [SeoSettingController::class, 'index']);
+
+// نصوص محتوى الصفحات الثابتة المُخصَّصة من الأدمن — قراءة عامة، التعديل محمي أدناه
+Route::get('content', [PageContentController::class, 'index']);
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('dashboard/admin', [AdminDashboardController::class, 'overview']);
@@ -474,6 +482,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('admin/settings', [SettingsController::class, 'index']);
     Route::put('admin/settings/{key}', [SettingsController::class, 'update']);
     Route::put('admin/legal-pages/{legalPage:slug}', [LegalPageController::class, 'update']);
+    Route::put('admin/seo/{pageKey}', [SeoSettingController::class, 'update']);
+    Route::post('admin/seo/{pageKey}/keywords/import', [SeoSettingController::class, 'importKeywords']);
+    Route::put('admin/content/{pageKey}', [PageContentController::class, 'update']);
     Route::get('admin/audit-log', [AuditLogController::class, 'index']);
     Route::get('admin/notification-logs', [NotificationLogController::class, 'index']);
 
