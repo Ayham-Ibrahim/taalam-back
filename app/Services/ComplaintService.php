@@ -50,6 +50,28 @@ class ComplaintService
     }
 
     /**
+     * رسالة زائر غير مسجَّل من نموذج "تواصل معنا" العام — بلا أي حساب، فهوية
+     * المرسِل الوحيدة هي رقم هاتفه (guest_phone يحقق قيد chk_complaints_filer).
+     * فئاته (general_inquiry/login_issue/registration_issue/partnership/other)
+     * منفصلة عن فئات شكوى الطالب/المعلم المرتبطة بحجز أو جلسة فعلية.
+     */
+    public function fileGuest(string $phone, string $category, string $description): Complaint
+    {
+        $complaint = Complaint::create([
+            'reference' => 'CM-'.strtoupper(Str::random(10)),
+            'guest_phone' => $phone,
+            'category' => $category,
+            'description' => $description,
+            'status' => 'open',
+            'sla_due_at' => now()->addHours((int) $this->settings->get('sla_complaint_hours', 24)),
+        ]);
+
+        $this->notifyAdmins($complaint, 'guest');
+
+        return $complaint;
+    }
+
+    /**
      * زر الإبلاغ داخل المحادثة: الشكوى مرتبطة بالمحادثة والرسالة — هذا الربط وحده ما يفتح
      * للأدمن الاطلاع على المحادثة. filed_by_user_id دائماً (الداعم المستقل لا يملك
      * student/teacher)، و student_id/teacher_id متى كان للمُبلِّغ ملف منهما كي تظهر

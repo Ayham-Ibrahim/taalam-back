@@ -10,6 +10,7 @@ use App\Models\ClassSession;
 use App\Models\Enrollment;
 use App\Models\Package;
 use App\Models\Teacher;
+use Illuminate\Support\Facades\DB;
 
 /**
  * بحث السوق العام — بلا auth عمداً. يعتمد على teachers(status, teacher_type)
@@ -21,9 +22,10 @@ class TeacherSearchController extends Controller
     public function index(SearchTeachersRequest $request)
     {
         $filters = $request->validated();
+        $sort = $filters['sort'] ?? 'rating';
 
         $teachers = Teacher::query()
-            ->select(['id', 'user_id', 'slug', 'teacher_type', 'bio', 'city', 'qualification', 'experience_years', 'rating_avg', 'reviews_count', 'ranking_score', 'profile_completeness'])
+            ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.city', 'teachers.qualification', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
             ->where('status', 'verified')
             ->when($filters['teacher_type'] ?? null, function ($q, $type) {
                 if ($type !== 'training_center') {
@@ -97,17 +99,86 @@ class TeacherSearchController extends Controller
                 'curricula:id,name_ar',
                 'languages:id,name_ar,code',
             ])
-            ->orderByDesc('ranking_score')
+            // ترتيب النتائج — "rating" هو الافتراضي (معروض بالواجهة دائماً كخيار
+            // مُحدَّد مسبقاً). "students" يحتاج عدّ الطلاب الفريدين الحقيقيين (حجز
+            // مؤكد/قائم/مكتمل أو تسجيل دورة مؤكد/جارٍ/مكتمل — لا كل من بدأ طلباً
+            // أُلغي أو لم يُدفَع) عبر LEFT JOIN subquery مجمَّعة مسبقاً — معلم بلا
+            // أي اشتراك تُرتَّب قيمته NULL تلقائياً في آخر الترتيب التنازلي بلا حاجة لـCOALESCE.
+            ->when($sort === 'students', function ($q) {
+                $unionQuery = Enrollment::query()
+                    ->whereIn('status', ['confirmed', 'in_progress', 'completed'])
+                    ->whereNotNull('student_id')
+                    ->select('teacher_id', 'student_id')
+                    ->unionAll(
+                        Booking::query()
+                            ->whereIn('status', ['confirmed', 'active', 'completed'])
+                            ->whereNotNull('student_id')
+                            ->select('teacher_id', 'student_id')
+                    );
+
+                $subscriptionCounts = DB::query()
+                    ->fromSub($unionQuery, 'u')
+                    ->select('teacher_id')
+                    ->selectRaw('COUNT(DISTINCT student_id) as student_count')
+                    ->groupBy('teacher_id');
+
+                $q->leftJoinSub($subscriptionCounts, 'subs', 'subs.teacher_id', '=', 'teachers.id')
+                    ->orderByDesc('subs.student_count');
+            })
+            ->when($sort === 'oldest', fn ($q) => $q->orderBy('teachers.created_at'))
+            ->when($sort === 'rating', fn ($q) => $q->orderByDesc('teachers.rating_avg')->orderByDesc('teachers.reviews_count'))
             // كاسر تعادل ثابت — بدونه يعيد MySQL المتعادلين بترتيب غير محدد
             // فيتكرر نفس المعلم بين الصفحات ويختفي غيره
-            ->orderByDesc('id')
+            ->orderByDesc('teachers.id')
             ->paginate($request->integer('per_page', 20));
 
-        // مقاعد بطاقة نتائج البحث الخفيفة تحتاج بيانات إضافية مجمَّعة لكل
-        // صفحة (بلا N+1) بدل استدعاء TeacherService::getStats الكامل لكل
-        // معلم على حدة: الجلسات المكتملة، المراحل الدراسية (من باقاته الفعلية
-        // القابلة للحجز)، عدد الطلاب الفريدين، مدى السعر، وتوفّر اليوم.
-        $teacherIds = collect($teachers->items())->pluck('id');
+        $this->attachSearchAttributes(collect($teachers->items()));
+
+        return $this->paginate($teachers);
+    }
+
+    /**
+     * أعلى 4 معلمين فعلياً من حيث عدد الطلاب المشتركين بباقاتهم (حجوزات
+     * مدفوعة/قائمة لا مجرد "ranking_score") — لقسم "أفضل المعلمين" بالصفحة
+     * الرئيسية. معلم بلا أي اشتراك باقة فعلي لا يظهر هنا إطلاقاً.
+     */
+    public function featured()
+    {
+        $subscriptionCounts = Booking::query()
+            ->whereIn('status', ['confirmed', 'active', 'completed'])
+            ->whereNotNull('student_id')
+            ->selectRaw('teacher_id, COUNT(DISTINCT student_id) as student_count')
+            ->groupBy('teacher_id');
+
+        $teachers = Teacher::query()
+            ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.city', 'teachers.qualification', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
+            ->where('teachers.status', 'verified')
+            ->joinSub($subscriptionCounts, 'subs', 'subs.teacher_id', '=', 'teachers.id')
+            ->with([
+                'user:id,name,avatar_path',
+                'subjects:id,name_ar',
+                'curricula:id,name_ar',
+                'languages:id,name_ar,code',
+            ])
+            ->orderByDesc('subs.student_count')
+            ->orderByDesc('teachers.ranking_score')
+            ->orderByDesc('teachers.id')
+            ->limit(4)
+            ->get();
+
+        $this->attachSearchAttributes($teachers);
+
+        return $this->success($teachers);
+    }
+
+    /**
+     * بيانات إضافية مجمَّعة لكل صفحة (بلا N+1) بدل استدعاء TeacherService::getStats
+     * الكامل لكل معلم على حدة: الجلسات المكتملة، المراحل الدراسية (من باقاته
+     * الفعلية القابلة للحجز)، عدد الطلاب الفريدين، مدى السعر، وتوفّر اليوم.
+     */
+    private function attachSearchAttributes($teachers)
+    {
+        $teacherIds = $teachers->pluck('id');
 
         $completedCounts = ClassSession::whereIn('teacher_id', $teacherIds)
             ->where('status', 'completed')
@@ -145,7 +216,7 @@ class TeacherSearchController extends Controller
             ->pluck('teacher_id')
             ->unique();
 
-        foreach ($teachers->items() as $teacher) {
+        foreach ($teachers as $teacher) {
             $teacher->setAttribute('completed_sessions', (int) ($completedCounts->get($teacher->id) ?? 0));
             $teacher->setAttribute('stages', $stagesByTeacher->get($teacher->id, collect())->values());
             $teacher->setAttribute('total_students', (int) ($studentIdsByTeacher->get($teacher->id) ?? 0));
@@ -154,7 +225,5 @@ class TeacherSearchController extends Controller
             $teacher->setAttribute('max_price', $priceRange?->max_price);
             $teacher->setAttribute('available_today', $availableTodayTeacherIds->contains($teacher->id));
         }
-
-        return $this->paginate($teachers);
     }
 }

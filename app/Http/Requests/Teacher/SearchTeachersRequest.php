@@ -28,6 +28,7 @@ class SearchTeachersRequest extends FormRequest
             'max_price' => ['nullable', 'numeric', 'min:0'],
             'city' => ['nullable', 'string', 'max:80'],
             'q' => ['nullable', 'string', 'max:150'],
+            'sort' => ['nullable', Rule::in(['rating', 'students', 'oldest'])],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ];
     }

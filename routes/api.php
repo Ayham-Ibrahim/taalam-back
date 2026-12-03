@@ -136,6 +136,7 @@ Route::post('webhooks/bbb/analytics', BbbAnalyticsCallbackController::class)->na
 // بحث السوق العام، ملف المعلم العام، باقاته النشطة، وتقييماته — بلا مصادقة عمداً.
 // الحجز نفسه فقط يتطلب تسجيل الدخول (داخل مجموعة auth:sanctum أدناه).
 Route::get('teachers/search', [TeacherSearchController::class, 'index']);
+Route::get('teachers/featured', [TeacherSearchController::class, 'featured']);
 // قبل teachers/{teacher} العام — وإلا يُلتقط "export" كمعرّف معلم
 Route::middleware('auth:sanctum')->get('teachers/export', [TeacherController::class, 'export']);
 Route::middleware('auth:sanctum')->get('teachers/export/columns', [TeacherController::class, 'exportColumns']);
@@ -151,6 +152,9 @@ Route::get('teachers/{teacher}/rating-summary', [ReviewController::class, 'ratin
 Route::get('meta/stats', [MetaController::class, 'stats']);
 Route::get('meta/filters', [MetaController::class, 'filters']);
 Route::get('meta/contact-info', [MetaController::class, 'contactInfo']);
+
+// رسالة زائر غير مسجَّل من نموذج "تواصل معنا" — بلا حساب، برقم هاتفه فقط (ComplaintService::fileGuest)
+Route::middleware('throttle:guest-complaint')->post('complaints/guest', [ComplaintController::class, 'storeGuest']);
 
 // أوقات معلم الباقة المشغولة — عامة كي يرى الزائر (حجز الجلسة المجانية بلا حساب) الأوقات المتاحة
 Route::get('packages/{package}/busy-slots', [PackageController::class, 'busySlots']);

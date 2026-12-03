@@ -11,6 +11,7 @@ class Complaint extends Model
         'student_id',
         'teacher_id',
         'filed_by_user_id',
+        'guest_phone',
         'booking_id',
         'class_session_id',
         'conversation_id',

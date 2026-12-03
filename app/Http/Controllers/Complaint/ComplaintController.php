@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Complaint;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Complaint\FileComplaintRequest;
+use App\Http\Requests\Complaint\FileGuestComplaintRequest;
 use App\Http\Requests\Complaint\ResolveComplaintRequest;
 use App\Models\Complaint;
 use App\Services\ComplaintService;
@@ -56,6 +57,18 @@ class ComplaintController extends Controller
         $complaint = $this->complaintService->file($user->student, $user->teacher, $request->validated());
 
         return $this->success($complaint, 'تم تسجيل الشكوى بنجاح', 201);
+    }
+
+    /** زائر غير مسجَّل — بلا auth:sanctum، راجع FileGuestComplaintRequest/ComplaintService::fileGuest */
+    public function storeGuest(FileGuestComplaintRequest $request)
+    {
+        $complaint = $this->complaintService->fileGuest(
+            $request->validated('phone'),
+            $request->validated('category'),
+            $request->validated('description'),
+        );
+
+        return $this->success($complaint, 'تم إرسال رسالتك بنجاح', 201);
     }
 
     public function resolve(ResolveComplaintRequest $request, Complaint $complaint)

@@ -122,6 +122,21 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perHour(20)->by('guest-trial:'.$request->ip());
         });
 
+        // رسالة زائر غير مسجَّل من "تواصل معنا" — ترسل بريداً لكل الأدمن، فحد لكل رقم
+        // هاتف يمنع إغراقهم من نفس الزائر، وحد لكل IP يمنع الإرسال بأرقام كثيرة من مصدر واحد
+        RateLimiter::for('guest-complaint', function (Request $request) use ($apiRateLimitingEnabled) {
+            if (! $apiRateLimitingEnabled) {
+                return Limit::none();
+            }
+
+            $phone = (string) $request->input('phone');
+
+            return [
+                Limit::perDay(3)->by('guest-complaint-phone:'.$phone),
+                Limit::perHour(10)->by('guest-complaint-ip:'.$request->ip()),
+            ];
+        });
+
         // إرسال رسائل المحادثة — 30/دقيقة لكل مستخدم: أسرع من أي كتابة بشرية، ويوقف سكربت
         // يغرق الطرف الآخر. يشمل الإرسال والتعديل.
         RateLimiter::for('chat-send', function (Request $request) use ($apiRateLimitingEnabled) {
