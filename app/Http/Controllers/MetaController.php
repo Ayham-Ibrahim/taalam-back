@@ -130,4 +130,16 @@ class MetaController extends Controller
             'address' => $settings->get('contact_address'),
         ]);
     }
+
+    /**
+     * مدة تبديل صور قسم الهيرو بالصفحة الرئيسية — قابلة للتعديل من إعدادات
+     * الأدمن (hero_slide_interval_seconds، مجموعة "content")، بلا مصادقة
+     * عمداً لأنها تُستهلَك من الصفحة الرئيسية العامة.
+     */
+    public function heroSettings(SettingsService $settings)
+    {
+        return $this->success([
+            'slideIntervalSeconds' => $settings->get('hero_slide_interval_seconds', 6),
+        ]);
+    }
 }

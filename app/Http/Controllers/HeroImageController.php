@@ -30,7 +30,10 @@ class HeroImageController extends Controller
         // يُحسَب من الملف المرفوع مباشرة، قبل التخزين — راجع توثيق extractGradientColors
         $gradient = FileStorage::extractGradientColors($file->getRealPath());
 
-        $path = FileStorage::storeFile($file, 'hero_images', 'img', 'public');
+        // 1600px بدل الحد الافتراضي 640px (مصمَّم لأفاتار/غاليري) — صورة الهيرو
+        // تُعرض بعرض يصل لـ 500px على شاشات retina عادية، فـ640px كانت ستُخرِج
+        // صورة ضبابية واضحة.
+        $path = FileStorage::storeFile($file, 'hero_images', 'img', 'public', 1600);
 
         $nextOrder = (int) (HeroImage::query()->max('sort_order') ?? 0) + 1;
 

@@ -153,6 +153,7 @@ Route::get('teachers/{teacher}/rating-summary', [ReviewController::class, 'ratin
 Route::get('meta/stats', [MetaController::class, 'stats']);
 Route::get('meta/filters', [MetaController::class, 'filters']);
 Route::get('meta/contact-info', [MetaController::class, 'contactInfo']);
+Route::get('meta/hero-settings', [MetaController::class, 'heroSettings']);
 
 // رسالة زائر غير مسجَّل من نموذج "تواصل معنا" — بلا حساب، برقم هاتفه فقط (ComplaintService::fileGuest)
 Route::middleware('throttle:guest-complaint')->post('complaints/guest', [ComplaintController::class, 'storeGuest']);

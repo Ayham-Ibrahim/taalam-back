@@ -374,6 +374,16 @@ class SettingsSeeder extends Seeder
                 'label_ar' => 'العنوان',
                 'description' => 'يظهر في صفحة تواصل معنا وبيانات SEO الهيكلية (JSON-LD)',
             ],
+
+            // ═══════ محتوى الصفحة الرئيسية ═══════
+            [
+                'key' => 'hero_slide_interval_seconds',
+                'value' => '6',
+                'type' => 'integer',
+                'group' => 'content',
+                'label_ar' => 'مدة عرض كل صورة بقسم الهيرو (بالثواني)',
+                'description' => 'المدة التي تبقى فيها كل صورة ظاهرة بقسم الهيرو بالصفحة الرئيسية قبل الانتقال تلقائياً للتي تليها',
+            ],
         ];
 
         foreach ($settings as $s) {

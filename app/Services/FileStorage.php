@@ -22,7 +22,7 @@ class FileStorage
      *
      * @throws HttpResponseException
      */
-    public static function storeFile($file, string $folderName, $suffix, string $disk = 'public')
+    public static function storeFile($file, string $folderName, $suffix, string $disk = 'public', int $maxImageDimension = 640)
     {
         try {
             $originalName = $file->getClientOriginalName();
@@ -103,7 +103,7 @@ class FileStorage
             $fileName = preg_replace('/[^A-Za-z0-9_\-]/', '', $fileName);
 
             if ($suffix === 'img') {
-                $resized = self::resizeImage($file->getRealPath(), $extension);
+                $resized = self::resizeImage($file->getRealPath(), $extension, $maxImageDimension);
             }
 
             if (isset($resized) && $resized !== null) {
@@ -143,14 +143,16 @@ class FileStorage
     }
 
     /**
-     * يصغّر صورة مرفوعة (أفاتار/غاليري) إلى حد أقصى 640px لأطول ضلع إن كانت
-     * أكبر من ذلك — يغطي أكبر حجم عرض فعلي بالواجهة (دائرة الصورة الشخصية
-     * 260px) مضروباً بشاشات Retina. لا يكبّر صورة أصغر من الحد، ولا يغيّر
-     * امتداد الملف (jpeg يبقى jpeg، png يبقى png). يعيد null إن تعذّر التصغير
-     * (GD غير مفعّل على السيرفر، أو الصورة أصلاً أصغر من الحد، أو فشل فك
-     * ترميزها) فيُخزَّن الملف الأصلي كما هو دون أي تغيير في السلوك.
+     * يصغّر صورة مرفوعة إلى حد أقصى $maxDimension بكسل لأطول ضلع إن كانت أكبر
+     * من ذلك — الافتراضي 640px يغطي أفاتار/غاليري (أكبر حجم عرض فعلي بالواجهة
+     * دائرة 260px مضروبة بشاشات Retina)، أما استدعاءات أكبر (متلاً صور الهيرو)
+     * فتُمرِّر حداً أعلى يناسب عرضها الفعلي الأكبر بكثير. لا يكبّر صورة أصغر
+     * من الحد، ولا يغيّر امتداد الملف (jpeg يبقى jpeg، png يبقى png). يعيد
+     * null إن تعذّر التصغير (GD غير مفعّل على السيرفر، أو الصورة أصلاً أصغر
+     * من الحد، أو فشل فك ترميزها) فيُخزَّن الملف الأصلي كما هو دون أي تغيير
+     * في السلوك.
      */
-    private static function resizeImage(string $sourcePath, string $extension): ?string
+    private static function resizeImage(string $sourcePath, string $extension, int $maxDimension = 640): ?string
     {
         if (! function_exists('imagecreatefromstring')) {
             return null;
@@ -163,7 +165,6 @@ class FileStorage
             return null;
         }
 
-        $maxDimension = 640;
         $width = imagesx($image);
         $height = imagesy($image);
 
