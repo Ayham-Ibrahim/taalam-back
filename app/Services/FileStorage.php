@@ -206,6 +206,145 @@ class FileStorage
     }
 
     /**
+     * يستخرج 3 ألوان hex تمثّل الصورة (مهيمنة + مُغمَّقة قليلاً كي يبقى نص
+     * أبيض فوقها مقروءاً) — تُستخدَم لتدرّج خلفية قسم الهيرو بالواجهة. يُحسَب
+     * هنا وقت الرفع (خادم)، لا وقت العرض بمتصفح الزائر العام، تحديداً كي
+     * نتجنّب قراءة بكسلات صورة عبر canvas من مصدر مختلف (يفشل بقيد CORS).
+     * يعيد تدرّجاً أزرق افتراضياً إن تعذّر التحليل (GD غير مفعّل أو فشل فك الترميز).
+     */
+    public static function extractGradientColors(string $sourcePath): array
+    {
+        $fallback = ['#1A486B', '#194364', '#1A486B'];
+
+        if (! function_exists('imagecreatefromstring')) {
+            return $fallback;
+        }
+
+        $raw = file_get_contents($sourcePath);
+        $image = @imagecreatefromstring($raw);
+
+        if ($image === false) {
+            return $fallback;
+        }
+
+        // تصغير لحجم صغير — يكفي لتقدير الألوان المهيمنة ويسرّع التكرار على كل بكسل
+        $sampleSize = 48;
+        $small = imagescale($image, $sampleSize, $sampleSize);
+        imagedestroy($image);
+
+        if ($small === false) {
+            return $fallback;
+        }
+
+        $width = imagesx($small);
+        $height = imagesy($small);
+
+        // تجميع البكسلات بخانات خشنة (كل قناة لأقرب 32) لحساب تكرار كل لون تقريبي
+        $buckets = [];
+        for ($y = 0; $y < $height; $y++) {
+            for ($x = 0; $x < $width; $x++) {
+                $rgb = imagecolorat($small, $x, $y);
+                $r = ($rgb >> 16) & 0xFF;
+                $g = ($rgb >> 8) & 0xFF;
+                $b = $rgb & 0xFF;
+                $key = (intdiv($r, 32) * 32).','.(intdiv($g, 32) * 32).','.(intdiv($b, 32) * 32);
+                $buckets[$key] = ($buckets[$key] ?? 0) + 1;
+            }
+        }
+        imagedestroy($small);
+
+        if (empty($buckets)) {
+            return $fallback;
+        }
+
+        $totalPixels = $width * $height;
+        $scored = [];
+        foreach ($buckets as $key => $count) {
+            [$r, $g, $b] = array_map('intval', explode(',', $key));
+            [, $s, $v] = self::rgbToHsv($r, $g, $b);
+
+            // ظلال شبه سوداء (v منخفضة جداً) تُحتسَب "مشبَّعة" رياضياً بـHSV رغم
+            // أنها تبدو بلا لون فعلي للعين — نتجاهلها كمرشَّحة، وإلا تهيمن على
+            // أي صورة فيها ظل بدل اللون الحقيقي المرئي بالصورة (راجع اختبار
+            // صورة بخلفية بيضاء أعطى ألواناً سوداء عشوائية قبل هذا الفلتر).
+            if ($v < 0.15) {
+                continue;
+            }
+
+            $score = $s * 0.7 + ($count / $totalPixels) * 0.3;
+            $scored[] = [$score, $r, $g, $b];
+        }
+
+        // لا مرشَّح ناجٍ (صورة بيضاء/رمادية بالكامل مثلاً) — التدرّج الافتراضي أنسب من ألوان عشوائية
+        if (empty($scored)) {
+            return $fallback;
+        }
+
+        usort($scored, fn ($a, $b) => $b[0] <=> $a[0]);
+
+        $colors = [];
+        foreach (array_slice($scored, 0, 3) as [, $r, $g, $b]) {
+            $colors[] = self::darkenForBackground($r, $g, $b);
+        }
+
+        return $colors;
+    }
+
+    /** @return array{0: float, 1: float, 2: float} [hue 0-1, saturation 0-1, value 0-1] */
+    private static function rgbToHsv(int $r, int $g, int $b): array
+    {
+        $r /= 255;
+        $g /= 255;
+        $b /= 255;
+        $max = max($r, $g, $b);
+        $min = min($r, $g, $b);
+        $delta = $max - $min;
+
+        $v = $max;
+        $s = $max == 0 ? 0 : $delta / $max;
+
+        if ($delta == 0) {
+            $h = 0;
+        } elseif ($max === $r) {
+            $h = fmod((($g - $b) / $delta), 6) / 6;
+        } elseif ($max === $g) {
+            $h = ((($b - $r) / $delta) + 2) / 6;
+        } else {
+            $h = ((($r - $g) / $delta) + 4) / 6;
+        }
+        if ($h < 0) {
+            $h += 1;
+        }
+
+        return [$h, $s, $v];
+    }
+
+    /** يغمّق لوناً مستخرَجاً (نفس منطق الإصدار الأول بـPython) كي يصلح خلفية فوقها نص أبيض */
+    private static function darkenForBackground(int $r, int $g, int $b, float $targetV = 0.42): string
+    {
+        [$h, $s, $v] = self::rgbToHsv($r, $g, $b);
+        $v = min($v, $targetV);
+        $s = min(max($s, 0.35), 0.75);
+
+        $i = (int) floor($h * 6);
+        $f = $h * 6 - $i;
+        $p = $v * (1 - $s);
+        $q = $v * (1 - $f * $s);
+        $t = $v * (1 - (1 - $f) * $s);
+
+        [$r2, $g2, $b2] = match ($i % 6) {
+            0 => [$v, $t, $p],
+            1 => [$q, $v, $p],
+            2 => [$p, $v, $t],
+            3 => [$p, $q, $v],
+            4 => [$t, $p, $v],
+            default => [$v, $p, $q],
+        };
+
+        return sprintf('#%02X%02X%02X', (int) round($r2 * 255), (int) round($g2 * 255), (int) round($b2 * 255));
+    }
+
+    /**
      * Throw validation error in JSON format
      *
      * @param  string  $field

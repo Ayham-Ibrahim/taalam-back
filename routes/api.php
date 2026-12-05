@@ -28,6 +28,7 @@ use App\Http\Controllers\Employee\EmployeePayrollController;
 use App\Http\Controllers\FavoriteController;
 use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\PageContentController;
+use App\Http\Controllers\HeroImageController;
 use App\Http\Controllers\SeoSettingController;
 use App\Http\Controllers\MetaController;
 use App\Http\Controllers\NotificationController;
@@ -175,6 +176,9 @@ Route::get('seo', [SeoSettingController::class, 'index']);
 
 // نصوص محتوى الصفحات الثابتة المُخصَّصة من الأدمن — قراءة عامة، التعديل محمي أدناه
 Route::get('content', [PageContentController::class, 'index']);
+
+// صور الهيرو العائمة (تجربة محلية) — قراءة عامة، الرفع/الحذف/الترتيب محمي أدناه
+Route::get('hero-images', [HeroImageController::class, 'index']);
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('dashboard/admin', [AdminDashboardController::class, 'overview']);
@@ -489,6 +493,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('admin/seo/{pageKey}', [SeoSettingController::class, 'update']);
     Route::post('admin/seo/{pageKey}/keywords/import', [SeoSettingController::class, 'importKeywords']);
     Route::put('admin/content/{pageKey}', [PageContentController::class, 'update']);
+    Route::middleware('throttle:uploads')->post('admin/hero-images', [HeroImageController::class, 'store']);
+    Route::delete('admin/hero-images/{heroImage}', [HeroImageController::class, 'destroy']);
+    Route::post('admin/hero-images/{heroImage}/reorder', [HeroImageController::class, 'reorder']);
     Route::get('admin/audit-log', [AuditLogController::class, 'index']);
     Route::get('admin/notification-logs', [NotificationLogController::class, 'index']);
 
