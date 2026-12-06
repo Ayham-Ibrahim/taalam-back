@@ -140,8 +140,7 @@ class SessionAttendanceReportService
     }
 
     /**
-     * مشاركو تقرير واحد بفترات حضورهم، بلا الأدمن. كل عنصر في sessions اتصال واحد (دخول ثم خروج)؛
-     * اتصال بلا خروج مسجَّل بقي حتى نهاية الاجتماع. الاتصالات المتداخلة (تبويبان معاً) تُدمج عند الحساب.
+     * مشاركو تقرير واحد بفترات حضورهم، بلا الأدمن. الاتصالات المتداخلة (تبويبان معاً) تُدمج عند الحساب.
      *
      * @return Collection<int, array{role: string, name: string, intervals: list<array{int, int}>}>
      */
@@ -155,19 +154,45 @@ class SessionAttendanceReportService
                 'role' => ($attendee['moderator'] ?? false) ? 'teacher' : 'student',
                 'name' => (string) ($attendee['name'] ?? ''),
                 'intervals' => collect($attendee['sessions'] ?? [])
-                    ->map(function ($connection) use ($finish) {
-                        $joins = collect($connection['joins'] ?? [])->map(fn ($e) => $this->time($e['timestamp'] ?? null)?->timestamp)->filter();
-                        $lefts = collect($connection['lefts'] ?? [])->map(fn ($e) => $this->time($e['timestamp'] ?? null)?->timestamp)->filter();
-
-                        return $joins->isEmpty() ? null : [$joins->min(), $lefts->isEmpty() ? $finish : max($lefts->max(), $joins->min())];
-                    })
-                    ->filter()
+                    ->flatMap(fn ($connection) => $this->connectionIntervals($connection, $finish))
                     ->sortBy(fn ($i) => $i[0])
                     ->values()
                     ->all(),
             ])
             ->filter(fn ($p) => $p['intervals'] !== [])
             ->values();
+    }
+
+    /**
+     * فترات عنصر واحد من sessions: قد يحوي أكثر من دخول وخروج (خرج ثم عاد)، فيُقابَل كل دخول بأول
+     * خروج بعده. دخول بلا خروج بعده بقي حتى نهاية الاجتماع، وخروج بلا دخول قبله يُهمل.
+     *
+     * @return list<array{int, int}>
+     */
+    private function connectionIntervals(array $connection, int $finish): array
+    {
+        $events = collect($connection['joins'] ?? [])->map(fn ($e) => [$this->time($e['timestamp'] ?? null)?->timestamp, 'join'])
+            ->concat(collect($connection['lefts'] ?? [])->map(fn ($e) => [$this->time($e['timestamp'] ?? null)?->timestamp, 'left']))
+            ->filter(fn ($e) => $e[0] !== null)
+            ->sortBy(fn ($e) => [$e[0], $e[1] === 'join' ? 0 : 1]);
+
+        $intervals = [];
+        $open = null;
+
+        foreach ($events as [$at, $type]) {
+            if ($type === 'join') {
+                $open ??= $at;
+            } elseif ($open !== null) {
+                $intervals[] = [$open, $at];
+                $open = null;
+            }
+        }
+
+        if ($open !== null) {
+            $intervals[] = [$open, max($finish, $open)];
+        }
+
+        return $intervals;
     }
 
     /** @param list<array{int, int}> $intervals */
