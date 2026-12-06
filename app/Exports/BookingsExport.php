@@ -4,6 +4,8 @@ namespace App\Exports;
 
 use App\Exports\Concerns\ArabicSheetStyling;
 use App\Models\Booking;
+use App\Models\Payment;
+use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithEvents;
@@ -38,6 +40,9 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
         return filled($status) ? (self::STATUS_GROUPS[$status] ?? [$status]) : null;
     }
 
+    /** أول دفعة لكل طالب — تُحمَّل مرة واحدة للتصدير كله (Payment::firstPaidByStudent) */
+    private ?Collection $firstPayments = null;
+
     public function __construct(private readonly array $filters = []) {}
 
     public function title(): string
@@ -56,8 +61,9 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
                 'student.user:id,name',
             ])
             ->when(self::statusesFor($this->filters['status'] ?? null), fn ($q, $statuses) => $q->whereIn('status', $statuses))
-            ->createdBetween($this->filters['date_from'] ?? null, $this->filters['date_to'] ?? null)
-            ->latest();
+            ->activityBetween($this->filters['date_from'] ?? null, $this->filters['date_to'] ?? null)
+            ->orderByRaw(Booking::ACTIVITY_DATE_SQL.' desc')
+            ->orderByDesc('id');
     }
 
     public function headings(): array
@@ -76,6 +82,7 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
             'الحالة',
             'تاريخ الحجز',
             'تاريخ الدفع',
+            'أول دفعة للطالب',
             'طريقة الدفع',
         ];
     }
@@ -96,6 +103,7 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
             self::STATUS_LABELS[$booking->status] ?? $booking->status,
             $booking->created_at?->format('Y-m-d H:i'),
             $booking->confirmed_at?->format('Y-m-d H:i'),
+            $this->firstPaymentLabel($booking),
             // الحجز اليدوي مؤكَّد فوراً من الأدمن بلا دفع عبر الموقع (BookingService::createManualBooking)
             match (true) {
                 (bool) $booking->is_manual => 'يدوي من الأدمن',
@@ -103,6 +111,18 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
                 default => null,
             },
         ];
+    }
+
+    /** نعم/لا لما دُفع — فارغ لما لم يُدفع بعد */
+    private function firstPaymentLabel($booking): ?string
+    {
+        if ($booking->confirmed_at === null) {
+            return null;
+        }
+
+        $this->firstPayments ??= Payment::firstPaidByStudent();
+
+        return $this->firstPayments->get($booking->student_id)?->booking_id == $booking->id ? 'نعم' : 'لا';
     }
 
     protected function totalColumns(): array

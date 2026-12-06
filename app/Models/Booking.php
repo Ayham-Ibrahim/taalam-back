@@ -173,12 +173,23 @@ class Booking extends Model
                 )));
     }
 
-    /** فلتر "التاريخ" في صفحة الحجوزات والمدفوعات وتصديرها — تاريخ إنشاء الحجز، والحدّان شاملان */
+    /** تاريخ الحجز في صفحة الحجوزات والمدفوعات: تاريخ الدفع (التأكيد) إن وُجد، وإلا تاريخ الإنشاء */
+    public const ACTIVITY_DATE_SQL = 'COALESCE(confirmed_at, created_at)';
+
+    /** فلتر تاريخ الإنشاء — صفحات الحجوزات العامة، والحدّان شاملان */
     public function scopeCreatedBetween(Builder $query, ?string $from, ?string $to): Builder
     {
         return $query
             ->when(filled($from), fn ($q) => $q->whereDate('created_at', '>=', $from))
             ->when(filled($to), fn ($q) => $q->whereDate('created_at', '<=', $to));
+    }
+
+    /** فلتر "التاريخ" في صفحة الحجوزات والمدفوعات وتصديرها — بـ ACTIVITY_DATE_SQL، والحدّان شاملان */
+    public function scopeActivityBetween(Builder $query, ?string $from, ?string $to): Builder
+    {
+        return $query
+            ->when(filled($from), fn ($q) => $q->whereRaw('DATE('.self::ACTIVITY_DATE_SQL.') >= ?', [$from]))
+            ->when(filled($to), fn ($q) => $q->whereRaw('DATE('.self::ACTIVITY_DATE_SQL.') <= ?', [$to]));
     }
 
     /**
