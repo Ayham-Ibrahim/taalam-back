@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Booking;
 use App\Exports\BookingsExport;
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
+use App\Models\Payment;
 use App\Models\SupportPackagePurchase;
 use App\Services\BookingService;
 use App\Services\InvoicePdfService;
@@ -14,8 +15,9 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * صفحة "الحجوزات والمدفوعات" (الأدمن والمحاسب): حجوزات الحصص واشتراكات الدعم الأكاديمي بجدول
- * واحد مرتّب بتاريخ الإنشاء، مُرقّم من السيرفر — UNION على (kind, id, created_at) ثم تحميل صفوف
- * الصفحة فقط. نفس فلاتر BookingController::export (الحالة وتاريخ الإنشاء).
+ * واحد مرتّب بتاريخ الدفع إن وُجد وإلا تاريخ الإنشاء (Booking::ACTIVITY_DATE_SQL)، مُرقّم من السيرفر —
+ * UNION على (kind, id, sort_at) ثم تحميل صفوف الصفحة فقط. نفس فلاتر BookingController::export
+ * (الحالة، والتاريخ بنفس القاعدة).
  */
 class FinanceBookingController extends Controller
 {
@@ -44,20 +46,20 @@ class FinanceBookingController extends Controller
         $to = $request->input('date_to');
 
         $bookingRows = Booking::query()
-            ->select('id', 'created_at', DB::raw("'booking' as kind"))
+            ->select('id', DB::raw(Booking::ACTIVITY_DATE_SQL.' as sort_at'), DB::raw("'booking' as kind"))
             ->when($statuses, fn ($q) => $q->whereIn('status', $statuses))
-            ->createdBetween($from, $to)
+            ->activityBetween($from, $to)
             ->toBase();
 
         $supportRows = SupportPackagePurchase::query()
-            ->select('id', 'created_at', DB::raw("'support' as kind"))
+            ->select('id', DB::raw(Booking::ACTIVITY_DATE_SQL.' as sort_at'), DB::raw("'support' as kind"))
             ->when($statuses, fn ($q) => $q->whereIn('status', $statuses))
-            ->createdBetween($from, $to)
+            ->activityBetween($from, $to)
             ->toBase();
 
         $page = DB::query()
             ->fromSub($bookingRows->unionAll($supportRows), 'rows')
-            ->orderByDesc('created_at')
+            ->orderByDesc('sort_at')
             ->orderByDesc('id')
             ->paginate($request->integer('per_page', 20));
 
@@ -79,7 +81,10 @@ class FinanceBookingController extends Controller
             ->get()
             ->keyBy('id');
 
-        $page->through(function ($row) use ($bookings, $purchases) {
+        // هل هذا الحجز/الاشتراك أول دفعة للطالب على المنصة — null لما لم يُدفع بعد
+        $firstPayments = Payment::firstPaidByStudent($bookings->pluck('student_id')->merge($purchases->pluck('student_id')));
+
+        $page->through(function ($row) use ($bookings, $purchases, $firstPayments) {
             if ($row->kind === 'booking') {
                 $b = $bookings->get($row->id);
 
@@ -96,6 +101,7 @@ class FinanceBookingController extends Controller
                     'status' => $b->status,
                     // حجز أنشأه الأدمن مؤكَّداً فوراً بلا دفع عبر Stripe (BookingService::createManualBooking)
                     'is_manual' => (bool) $b->is_manual,
+                    'is_first_payment' => $b->confirmed_at ? $firstPayments->get($b->student_id)?->booking_id == $b->id : null,
                     'created_at' => $b->created_at,
                     'confirmed_at' => $b->confirmed_at,
                 ];
@@ -115,6 +121,7 @@ class FinanceBookingController extends Controller
                 'platform_amount' => round((float) $p->amount - $p->supporterAmount(), 2),
                 'status' => $p->status,
                 'is_manual' => false,
+                'is_first_payment' => $p->confirmed_at ? $firstPayments->get($p->student_id)?->support_package_purchase_id == $p->id : null,
                 'created_at' => $p->created_at,
                 'confirmed_at' => $p->confirmed_at,
             ];

@@ -10,6 +10,8 @@ use App\Models\ClassSession;
 use App\Models\Enrollment;
 use App\Models\Package;
 use App\Models\Teacher;
+use App\Support\FuzzyNameMatcher;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -40,8 +42,17 @@ class TeacherSearchController extends Controller
                         ->whereHas('courses', fn ($cq) => $cq->whereIn('status', Course::PUBLIC_STATUSES)->notEnded())));
             })
             ->when($filters['city'] ?? null, fn ($q, $city) => $q->where('city', $city))
+            // مطابقة متسامحة مع خطأ حرف أو حرفين (FuzzyNameMatcher) — تُحسب بـPHP على
+            // أسماء المعلمين الموثَّقين (عددهم محدود)، والأقرب للمكتوب أولاً ثم ترتيب المستخدم
             ->when($filters['q'] ?? null, function ($q, $search) {
-                $q->whereHas('user', fn ($uq) => $uq->where('name', 'like', "%{$search}%"));
+                $scores = $this->nameMatchScores($search);
+                $q->whereIn('teachers.id', $scores->keys());
+
+                $buckets = $scores->groupBy(fn ($score) => $score, preserveKeys: true)->sortKeys();
+                if ($buckets->count() > 1) {
+                    $cases = $buckets->map(fn ($ids) => 'WHEN teachers.id IN ('.implode(',', array_map('intval', $ids->keys()->all())).') THEN ?');
+                    $q->orderByRaw('CASE '.$cases->implode(' ').' END', $buckets->keys()->all());
+                }
             })
             ->when($filters['min_rating'] ?? null, fn ($q, $rating) => $q->where('rating_avg', '>=', $rating))
             ->when($filters['subject_id'] ?? null, function ($q, $subjectId) {
@@ -169,6 +180,17 @@ class TeacherSearchController extends Controller
         $this->attachSearchAttributes($teachers);
 
         return $this->success($teachers);
+    }
+
+    /** @return Collection<int, int> teacher_id => درجة القرب (FuzzyNameMatcher::SCORE_*) */
+    private function nameMatchScores(string $search): Collection
+    {
+        return Teacher::query()
+            ->where('teachers.status', 'verified')
+            ->join('users', 'users.id', '=', 'teachers.user_id')
+            ->get(['teachers.id', 'users.name'])
+            ->mapWithKeys(fn ($row) => [$row->id => FuzzyNameMatcher::score($search, (string) $row->name)])
+            ->reject(fn ($score) => $score === null);
     }
 
     /**

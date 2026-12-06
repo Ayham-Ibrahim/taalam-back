@@ -447,7 +447,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('reports/platform-profit/export', [PlatformNetProfitReportController::class, 'export']);
     Route::get('reports/platform-profit', [PlatformNetProfitReportController::class, 'index']);
     // نمو المنصة: مؤشرات الفترة مقابل السابقة المماثلة + اتجاه 12 شهراً
+    Route::get('reports/growth/months/export', [GrowthReportController::class, 'exportMonths']);
     Route::get('reports/growth/months', [GrowthReportController::class, 'compareMonths']);
+    Route::get('reports/growth/export', [GrowthReportController::class, 'export']);
     Route::get('reports/growth', [GrowthReportController::class, 'index']);
     // تقرير التسويق: الطلاب حسب الموقع (دولة ← ولاية) × المنهج
     Route::get('reports/students-location/export', [StudentsLocationReportController::class, 'export']);

@@ -82,6 +82,23 @@ class SessionAttendanceMonitorTest extends TestCase
         $this->assertCount(2, $monitor['reports']);
     }
 
+    /** المعلم خرج (-3 → 6) ثم عاد (7) في نفس الاتصال بلا خروج بعدها — بقي حتى نهاية الاجتماع فالتقى الطالب */
+    public function test_a_rejoin_within_one_connection_counts_until_the_meeting_ends(): void
+    {
+        $session = $this->createEndedSession();
+        $at = fn (int $minutes) => ['timestamp' => $session->scheduled_at->clone()->addMinutes($minutes)->toIso8601String()];
+        $teacher = $this->attendee($session, true, []);
+        $teacher['sessions'] = [['joins' => [$at(-3), $at(7)], 'lefts' => [$at(6)]]];
+        $this->report($session, [$teacher, $this->attendee($session, false, [[13, 51]])], 'one', -10, 54);
+
+        $monitor = app(Reports::class)->monitor($session->load('attendanceReports'));
+
+        $this->assertSame(Reports::REASON_MET, $monitor['reason']);
+        $this->assertSame((9 + 47) * 60, $monitor['teacher_seconds']);
+        $this->assertSame(38 * 60, $monitor['overlap_seconds']);
+        $this->assertCount(2, $monitor['reports'][0]['participants'][0]['connections']);
+    }
+
     public function test_reports_outside_the_session_time_are_ignored(): void
     {
         $session = $this->createEndedSession();

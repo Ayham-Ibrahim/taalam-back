@@ -77,6 +77,14 @@ class SupportPackagePurchase extends Model
             ->when(filled($to), fn ($q) => $q->whereDate('created_at', '<=', $to));
     }
 
+    /** نظير Booking::scopeActivityBetween — تاريخ الدفع إن وُجد وإلا تاريخ الإنشاء */
+    public function scopeActivityBetween(Builder $query, ?string $from, ?string $to): Builder
+    {
+        return $query
+            ->when(filled($from), fn ($q) => $q->whereRaw('DATE('.Booking::ACTIVITY_DATE_SQL.') >= ?', [$from]))
+            ->when(filled($to), fn ($q) => $q->whereRaw('DATE('.Booking::ACTIVITY_DATE_SQL.') <= ?', [$to]));
+    }
+
     /**
      * مستحق الداعم = teacher_price للباقة، ثابت لا يتأثر بالكوبون (نفس حساب
      * AcademicSupportFinanceReportService) — يتطلب تحميل supportPackage مع المحذوفين ناعماً.
