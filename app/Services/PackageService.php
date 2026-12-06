@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Package;
+use App\Models\PackageSchedule;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\CampaignPackageAssigned;
@@ -166,6 +167,8 @@ class PackageService
         }
 
         if ($schedules !== null) {
+            // الساعات تُعاد إدخالها الآن — بمنطقة المعلم الحالية لا منطقته وقت إنشاء المسودة
+            $package->update(['schedule_timezone' => $package->teacher->loadMissing('user')->user->timezone ?? $package->schedule_timezone]);
             $this->syncSchedules($package, $schedules, $package->teacher);
         }
 
@@ -196,6 +199,138 @@ class PackageService
             'curriculum_ids' => [],
             'stage_ids' => [],
         ]);
+    }
+
+    /**
+     * أوقات باقة فردية معتمدة (نشطة/ممتلئة/معطّلة) — دون باقي حقولها ودون إعادة مراجعة: الأوقات
+     * لا تمس السعر ولا المستحقات، وتُقرأ فقط عند عرض الأوقات المتاحة وفحص الحجز الجديد.
+     * الجلسات المحجوزة سابقاً مواعيدها ثابتة في class_sessions فلا تتأثر. المسودة تُعدَّل
+     * عبر updateDraft، والجماعية مواعيدها تواريخ جلسات فعلية فلا تُعدَّل هنا.
+     */
+    public function updateIndividualSchedules(Package $package, array $schedules, User $user): Package
+    {
+        if (! $package->isIndividual() || $package->isCampaign()) {
+            throw ValidationException::withMessages([
+                'package' => ['تعديل الأوقات متاح للباقات الفردية فقط'],
+            ]);
+        }
+
+        if (! in_array($package->status, ['active', 'full', 'disabled'], true)) {
+            throw ValidationException::withMessages([
+                'status' => ['تُعدَّل أوقات المسودة من نموذج الباقة نفسه — هذا للباقات المعتمدة فقط'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($package, $schedules, $user) {
+            $package->load('teacher.user');
+            $before = $package->schedules()->get(['day_of_week', 'start_time', 'end_time'])->toArray();
+
+            // الساعات تُدخل الآن بمنطقة المعلم الحالية
+            $package->update(['schedule_timezone' => $package->teacher->user->timezone ?? $package->schedule_timezone]);
+            $package->schedules()->delete();
+            $this->syncIndividualSchedules($package, $schedules, $package->teacher);
+
+            $after = $package->schedules()->get(['day_of_week', 'start_time', 'end_time'])->toArray();
+            $this->audit('package.schedules_updated', $package, ['schedules' => $before], ['schedules' => $after], null, $user->id);
+
+            return $package->fresh(['curricula', 'stages', 'schedules']);
+        });
+    }
+
+    /**
+     * يضبط أوقات كل باقات المعلم الفردية (مسودة/نشطة/ممتلئة/معطّلة، لا الحملة ولا قيد المراجعة)
+     * على أوقات توفّره في ملفه الشخصي — في معاملة واحدة: إما كلها أو لا شيء. كتعديل باقة
+     * واحدة (updateIndividualSchedules): الحجوزات السابقة لا تتأثر، ولا إعادة مراجعة.
+     *
+     * @return int عدد الباقات التي ضُبطت
+     */
+    public function applyAvailabilityToAllPackages(Teacher $teacher, User $user): int
+    {
+        $rows = $this->availabilityScheduleRows($teacher);
+
+        if ($rows === []) {
+            throw ValidationException::withMessages([
+                'availability' => ['لم تحدد أيام وساعات توفّرك في ملفك الشخصي بعد — أضفها من الإعدادات أولاً'],
+            ]);
+        }
+
+        $packages = $teacher->packages()
+            ->where('session_format', 'individual')
+            ->where('audience', Package::AUDIENCE_PUBLIC)
+            ->whereIn('status', ['draft', 'active', 'full', 'disabled'])
+            ->get();
+
+        if ($packages->isEmpty()) {
+            throw ValidationException::withMessages([
+                'packages' => ['لا توجد باقات فردية يمكن ضبط أوقاتها'],
+            ]);
+        }
+
+        DB::transaction(function () use ($packages, $rows, $teacher, $user) {
+            $timezone = $teacher->loadMissing('user')->user->timezone;
+
+            foreach ($packages as $package) {
+                $before = $package->schedules()->get(['day_of_week', 'start_time', 'end_time'])->toArray();
+
+                $package->update(['schedule_timezone' => $timezone ?? $package->schedule_timezone]);
+                $package->schedules()->delete();
+                $this->syncIndividualSchedules($package, $rows, $teacher);
+
+                $after = $package->schedules()->get(['day_of_week', 'start_time', 'end_time'])->toArray();
+                $this->audit('package.schedules_updated', $package, ['schedules' => $before], ['schedules' => $after], 'ضبط جماعي على أوقات التوفّر', $user->id);
+            }
+        });
+
+        return $packages->count();
+    }
+
+    /**
+     * أوقات توفّر الملف الشخصي → صفوف أوقات باقة، بنفس منطق شبكة الساعات في الواجهة
+     * (PackageTimesBuilder): الساعات الكاملة الواقعة داخل كل نافذة فقط، ويوم توفّر بلا نافذة
+     * متاح طوال اليوم. ساعات متتالية = نطاق، وساعة منفردة = ساعة محددة، و24:00 ليست H:i
+     * صالحة فكتلة تنتهي بمنتصف الليل تصبح نطاقاً حتى 23:00 + ساعة 23:00.
+     */
+    private function availabilityScheduleRows(Teacher $teacher): array
+    {
+        $windows = $teacher->availabilityTimes()->get(['day_of_week', 'start_time', 'end_time']);
+        $rows = [];
+
+        foreach ($teacher->availabilitySlots()->pluck('day_of_week')->map(fn ($d) => (int) $d)->unique()->sort() as $day) {
+            $dayWindows = $windows->where('day_of_week', $day);
+            $hours = [];
+
+            if ($dayWindows->isEmpty()) {
+                $hours = range(0, 23);
+            } else {
+                foreach ($dayWindows as $window) {
+                    $from = (int) ceil($this->minutesOfDay(substr((string) $window->start_time, 0, 5)) / 60);
+                    $to = intdiv($this->minutesOfDay(substr((string) $window->end_time, 0, 5)), 60);
+                    $hours = array_merge($hours, $from < $to ? range($from, $to - 1) : []);
+                }
+            }
+
+            $hours = array_values(array_unique($hours));
+            sort($hours);
+
+            for ($i = 0; $i < count($hours); $i = $j + 1) {
+                for ($j = $i; $j + 1 < count($hours) && $hours[$j + 1] === $hours[$j] + 1; $j++);
+
+                $first = $hours[$i];
+                $last = $hours[$j];
+                $hh = fn (int $h) => sprintf('%02d:00', $h);
+
+                if ($first === $last) {
+                    $rows[] = ['day_of_week' => $day, 'type' => PackageSchedule::SLOT_FIXED, 'start_time' => $hh($first)];
+                } elseif ($last === 23) {
+                    $rows[] = ['day_of_week' => $day, 'type' => PackageSchedule::SLOT_RANGE, 'start_time' => $hh($first), 'end_time' => $hh(23)];
+                    $rows[] = ['day_of_week' => $day, 'type' => PackageSchedule::SLOT_FIXED, 'start_time' => $hh(23)];
+                } else {
+                    $rows[] = ['day_of_week' => $day, 'type' => PackageSchedule::SLOT_RANGE, 'start_time' => $hh($first), 'end_time' => $hh($last + 1)];
+                }
+            }
+        }
+
+        return $rows;
     }
 
     public function submitForApproval(Package $package): Package
@@ -287,28 +422,14 @@ class PackageService
      *   أسبوعي تلقائي إطلاقاً، فيجب أن يساوي عدد الصفوف sessions_count بالضبط.
      *   day_of_week يُشتق من كل تاريخ، وend_time من إعداد session_duration_minutes
      *   (ثابتة، غير قابلة لتحكم المعلم).
-     * فردية: المعلم يحدد فقط الأيام المتاحة لهذه الباقة — يجب أن تكون كل يوم
-     *   ضمن أيام توفّره العامة (availability_slots)، وإلا رُفض الطلب. لا تاريخ
-     *   ولا وقت على مستوى الباقة إطلاقاً — الطالب يحددهما لاحقاً عبر طلب حجز.
+     * فردية: أوقات أسبوعية يحجز الطالب منها فوراً (syncIndividualSchedules).
      */
     private function syncSchedules(Package $package, array $schedules, Teacher $teacher): void
     {
         $package->schedules()->delete();
 
         if ($package->session_format === 'individual') {
-            $availableDays = $teacher->availabilitySlots()->pluck('day_of_week')->all();
-
-            foreach ($schedules as $schedule) {
-                $day = (int) $schedule['day_of_week'];
-
-                if (! in_array($day, $availableDays, true)) {
-                    throw ValidationException::withMessages([
-                        'schedules' => ['اليوم المحدد ليس ضمن أيام توفّرك — أضِفه أولاً من إعدادات التوفر'],
-                    ]);
-                }
-
-                $package->schedules()->create(['day_of_week' => $day]);
-            }
+            $this->syncIndividualSchedules($package, $schedules, $teacher);
 
             return;
         }
@@ -332,5 +453,95 @@ class PackageService
                 'end_time' => $endTime,
             ]);
         }
+    }
+
+    /**
+     * أوقات الباقة الفردية — بطريقتين أو بكلتيهما معاً، كل صف يوم أسبوع:
+     * - نطاق (type=range): start_time–end_time، والطالب يبدأ في أي خطوة منه ما دامت الجلسة
+     *   كلها داخله، فيجب أن يتسع لجلسة كاملة على الأقل.
+     * - ساعة محددة (type=fixed): start_time بالضبط (end_time فارغ)، والجلسة تنتهي قبل منتصف الليل.
+     * الساعات بمنطقة المعلم (schedule_timezone) وتحل محل ساعات توفّره العامة لهذه الباقة.
+     *
+     * بلا أي ساعات (أيام فقط) يبقى المنطق القديم: كل يوم ضمن أيام توفّره العامة
+     * (availability_slots) والساعات من teacher_availability_times. الخلط بين يوم بساعات
+     * ويوم بلا ساعات ممنوع — وإلا يختلف مصدر الساعات بين أيام الباقة نفسها.
+     */
+    private function syncIndividualSchedules(Package $package, array $schedules, Teacher $teacher): void
+    {
+        $timed = array_filter($schedules, fn (array $s) => filled($s['start_time'] ?? null));
+
+        if ($timed === []) {
+            $availableDays = $teacher->availabilitySlots()->pluck('day_of_week')->all();
+
+            foreach (array_unique(array_map(fn (array $s) => (int) $s['day_of_week'], $schedules)) as $day) {
+                if (! in_array($day, $availableDays, true)) {
+                    throw ValidationException::withMessages([
+                        'schedules' => ['اليوم المحدد ليس ضمن أيام توفّرك — أضِفه أولاً من إعدادات التوفر'],
+                    ]);
+                }
+
+                $package->schedules()->create(['day_of_week' => $day]);
+            }
+
+            return;
+        }
+
+        if (count($timed) !== count($schedules)) {
+            throw ValidationException::withMessages([
+                'schedules' => ['حدّد نطاقاً أو ساعة لكل يوم مختار، أو اترك كل الأيام بلا ساعات لتُستخدم ساعات توفّرك العامة'],
+            ]);
+        }
+
+        $durationMinutes = (int) $this->settings->get('session_duration_minutes', 60);
+        $seen = [];
+
+        foreach ($schedules as $schedule) {
+            $day = (int) $schedule['day_of_week'];
+            $start = Carbon::parse($schedule['start_time'])->format('H:i');
+            $isRange = ($schedule['type'] ?? null) === PackageSchedule::SLOT_RANGE
+                || (! isset($schedule['type']) && filled($schedule['end_time'] ?? null));
+            $end = $isRange ? Carbon::parse($schedule['end_time'])->format('H:i') : null;
+            $startMinutes = $this->minutesOfDay($start);
+
+            // حدود النطاق بأنصاف الساعات فقط — فتقع كل بدايات الجلسات داخله على :00/:30 أيضاً
+            if ($isRange && ($startMinutes % 30 !== 0 || $this->minutesOfDay($end) % 30 !== 0)) {
+                throw ValidationException::withMessages([
+                    'schedules' => ['بداية النطاق ونهايته يجب أن تكونا على رأس الساعة أو نصفها'],
+                ]);
+            }
+
+            if ($isRange && $this->minutesOfDay($end) - $startMinutes < $durationMinutes) {
+                throw ValidationException::withMessages([
+                    'schedules' => ["كل نطاق يجب أن يتسع لجلسة كاملة ({$durationMinutes} دقيقة) على الأقل"],
+                ]);
+            }
+
+            if (! $isRange && $startMinutes + $durationMinutes > 24 * 60) {
+                throw ValidationException::withMessages([
+                    'schedules' => ['الساعة المحددة يجب أن تسمح بانتهاء الجلسة قبل منتصف الليل'],
+                ]);
+            }
+
+            $key = "{$day}|{$start}|{$end}";
+
+            if (isset($seen[$key])) {
+                continue;
+            }
+
+            $seen[$key] = true;
+
+            $package->schedules()->create([
+                'day_of_week' => $day,
+                'start_time' => $start,
+                'end_time' => $end,
+            ]);
+        }
+    }
+
+    private function minutesOfDay(string $time): int
+    {
+        [$hours, $minutes] = array_map('intval', explode(':', $time));
+
+        return $hours * 60 + $minutes;
     }
 }

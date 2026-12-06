@@ -99,7 +99,7 @@ class BookingController extends Controller
         ]));
     }
 
-    /** الطالب يقدّم طلب حجز فردي — موعد مستقل لكل جلسة — بلا دفع بعد، بانتظار موافقة المعلم. */
+    /** الطالب يحجز باقة فردية فوراً — موعد مستقل لكل جلسة من الأوقات المتاحة، ثم الدفع. */
     public function bookIndividual(RequestIndividualBookingRequest $request, Package $package)
     {
         $student = $request->user()->loadMissing('student')->student;
@@ -109,10 +109,13 @@ class BookingController extends Controller
             $package,
             $request->validated('slots'),
             $request->validated('coupon_code'),
+            $request->validated('timezone'),
         );
 
-        // باقة الحملة لا تنتظر موافقة المعلم — الحجز ينتقل للدفع (checkout) مباشرة
-        $message = $package->isCampaign() ? 'تم تثبيت الموعد، أكمل الدفع لتأكيد الحجز' : 'تم إرسال طلب الحجز، بانتظار موافقة المعلم';
+        // الحجز فوري بلا موافقة المعلم — المواعيد محجوزة طوال مهلة الدفع (checkout)، والمجانية مؤكَّدة
+        $message = $booking->status === 'confirmed'
+            ? 'تم تأكيد الحجز — يمكنك التواصل مع المعلم عبر المحادثات'
+            : 'تم حجز المواعيد مؤقتاً، أكمل الدفع لتأكيد الحجز — يمكنك التواصل مع المعلم عبر المحادثات قبل الدفع أو بعده';
 
         return $this->success($booking, $message, 201);
     }

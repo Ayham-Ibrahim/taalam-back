@@ -38,7 +38,7 @@ class AvailabilityService
     }
 
     /**
-     * أيام الجلسة التعريفية (is_trial) تتبع أيام توفّر المعلم دائماً — بخلاف باقاته العادية
+     * أيام الجلسة التعريفية (is_trial) بلا ساعات تتبع أيام توفّر المعلم دائماً — بخلاف باقاته العادية
      * التي يختار أيامها بنفسه. تُستدعى عند كل تغيير لأيام التوفّر، ومن TrialPackagesSeeder
      * كشبكة أمان. لا تلمس الباقة إن كانت أيامها مطابقة أصلاً.
      */
@@ -46,8 +46,13 @@ class AvailabilityService
     {
         $days = $teacher->availabilitySlots()->pluck('day_of_week')->map(fn ($day) => (int) $day)->unique()->sort()->values()->all();
 
-        $teacher->packages()->where('is_trial', true)->with('schedules:id,package_id,day_of_week')->get()
+        $teacher->packages()->where('is_trial', true)->with('schedules:id,package_id,day_of_week,start_time')->get()
             ->each(function (Package $package) use ($days) {
+                // جلسة تعريفية بأوقات حددها المعلم صراحةً (نطاق/ساعات) — لا تتبع أيام التوفّر
+                if ($package->schedules->contains(fn ($schedule) => $schedule->start_time !== null)) {
+                    return;
+                }
+
                 $current = $package->schedules->pluck('day_of_week')->map(fn ($day) => (int) $day)->unique()->sort()->values()->all();
 
                 if ($current === $days) {

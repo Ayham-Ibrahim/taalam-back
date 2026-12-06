@@ -17,6 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Tests\Concerns\CreatesLegacyBookingRequests;
 use Tests\TestCase;
 
 /**
@@ -29,7 +30,7 @@ use Tests\TestCase;
  */
 class ScheduleConflictTest extends TestCase
 {
-    use RefreshDatabase;
+    use CreatesLegacyBookingRequests, RefreshDatabase;
 
     /** التعارض بين الجلسة المطلوبة وجلسة أخرى قائمة لنفس الطالب عند معلم مختلف تماماً */
     private function studentConflictMessage(Carbon $when): string
@@ -73,7 +74,8 @@ class ScheduleConflictTest extends TestCase
         $this->assertSame(0, DB::table('bookings')->where('package_id', $packageA->id)->count());
     }
 
-    public function test_approving_an_individual_request_is_rejected_when_a_conflict_appeared_after_the_request_was_made(): void
+    /** طلب قديم بانتظار الموافقة (قبل الحجز الفوري) — الفحص الملزم يتكرر عند الموافقة */
+    public function test_approving_a_legacy_individual_request_is_rejected_when_a_conflict_appeared_after_the_request_was_made(): void
     {
         [$teacherA] = $this->createVerifiedTeacher();
         $packageA = $this->createActiveIndividualPackage($teacherA, teacherPrice: 100, margin: 60, sessionsCount: 1);
@@ -82,11 +84,10 @@ class ScheduleConflictTest extends TestCase
         $nextWednesday = Carbon::now()->next(3);
         $packageA->schedules()->create(['day_of_week' => $nextWednesday->dayOfWeek]);
 
-        // الطالب يقدّم طلب حجز فردي أولاً — لا تعارض بعد
-        $requested = app(BookingService::class)->requestIndividualBooking(
+        // طلب حجز فردي قديم أولاً — لا تعارض بعد
+        $requested = $this->createLegacyBookingRequest(
             $student, $packageA, [['date' => $nextWednesday->toDateString(), 'start_time' => '10:00']],
         );
-        $this->assertSame('pending_teacher_confirmation', $requested->status);
 
         // بين الطلب والموافقة، تأكَّد حجز آخر لنفس الطالب بنفس التوقيت تماماً (سباق واقعي)
         [$teacherB] = $this->createVerifiedTeacher();
@@ -420,7 +421,7 @@ class ScheduleConflictTest extends TestCase
         ]);
 
         $response->assertStatus(201);
-        $this->assertDatabaseHas('bookings', ['package_id' => $packageB->id, 'status' => 'pending_teacher_confirmation']);
+        $this->assertDatabaseHas('bookings', ['package_id' => $packageB->id, 'status' => 'pending_payment']);
     }
 
     public function test_a_live_bookings_session_still_blocks_the_same_slot(): void

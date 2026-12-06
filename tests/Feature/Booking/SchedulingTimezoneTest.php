@@ -58,7 +58,7 @@ class SchedulingTimezoneTest extends TestCase
             $student, $package, [['date' => $studentToday->toDateString(), 'start_time' => '23:30']],
         );
 
-        $this->assertSame('pending_teacher_confirmation', $booking->status);
+        $this->assertSame('pending_payment', $booking->status);
     }
 
     public function test_a_genuinely_past_slot_is_still_rejected(): void
@@ -88,14 +88,11 @@ class SchedulingTimezoneTest extends TestCase
         $nextWednesday = Carbon::now()->next(3);
         $package->schedules()->create(['day_of_week' => $nextWednesday->dayOfWeek]);
 
-        $requested = app(BookingService::class)->requestIndividualBooking(
+        $booking = app(BookingService::class)->requestIndividualBooking(
             $student, $package, $this->weeklySlots($nextWednesday, $package->sessions_count, '15:00'),
         );
 
-        $this->assertSame('Asia/Tokyo', $requested->requested_timezone);
-
-        $teacherUser = User::find($teacher->user_id);
-        $booking = app(BookingService::class)->approveIndividualRequest($requested, $teacherUser);
+        $this->assertSame('Asia/Tokyo', $booking->requested_timezone);
 
         $session = $booking->sessions()->first();
 

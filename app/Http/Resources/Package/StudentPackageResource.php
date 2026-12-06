@@ -47,7 +47,7 @@ class StudentPackageResource extends JsonResource
             'stages' => $this->whenLoaded('stages'),
             'grades' => $this->grades,
             'schedules' => $this->whenLoaded('schedules', fn () => $this->schedules->map(fn ($s) => [
-                'id' => $s->id, 'date' => $s->date?->toDateString(), 'day_of_week' => $s->day_of_week, 'start_time' => $s->start_time, 'end_time' => $s->end_time,
+                'id' => $s->id, 'date' => $s->date?->toDateString(), 'day_of_week' => $s->day_of_week, 'start_time' => $s->start_time, 'end_time' => $s->end_time, 'type' => $s->slotType(),
                 // اللحظة الفعلية (UTC) — date/start_time بمنطقة المعلم، لا منطقة من يعرضها
                 'starts_at' => $s->startsAt($this->schedule_timezone)?->toIso8601String(),
             ])),
