@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers\Report;
 
+use App\Exports\GrowthReportExport;
 use App\Http\Controllers\Controller;
 use App\Services\GrowthReportService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
+use Maatwebsite\Excel\Facades\Excel;
 
 /** نمو المنصة مقابل الفترة السابقة — المالية للأدمن والمحاسب، والباقي للأدمن فقط. الافتراضي: الشهر الحالي حتى الآن. */
 class GrowthReportController extends Controller
@@ -21,6 +23,53 @@ class GrowthReportController extends Controller
     {
         $this->authorize('view-finance-reports');
 
+        [$from, $to] = $this->period($request);
+
+        $fresh = $request->boolean('fresh');
+        if ($fresh && ! RateLimiter::attempt('growth-report-fresh:'.$request->user()->id, self::FRESH_PER_MINUTE, fn () => true)) {
+            return $this->error('تم تحديث التقرير قبل قليل، حاول بعد دقيقة', 429);
+        }
+
+        return $this->success($this->service->getReport($from, $to, $request->user()->isAdmin(), $fresh));
+    }
+
+    public function export(Request $request)
+    {
+        $this->authorize('view-finance-reports');
+
+        [$from, $to] = $this->period($request);
+
+        return Excel::download(
+            new GrowthReportExport($this->service->getReport($from, $to, $request->user()->isAdmin()), 'period'),
+            "growth-{$from->toDateString()}-to-{$to->toDateString()}.xlsx",
+        );
+    }
+
+    /** مقارنة شهرين يختارهما المستخدم (first ثم second) — الشهر الجاري حتى الآن */
+    public function compareMonths(Request $request)
+    {
+        $this->authorize('view-finance-reports');
+
+        [$first, $second] = $this->months($request);
+
+        return $this->success($this->service->compareMonths($first, $second, $request->user()->isAdmin()));
+    }
+
+    public function exportMonths(Request $request)
+    {
+        $this->authorize('view-finance-reports');
+
+        [$first, $second] = $this->months($request);
+
+        return Excel::download(
+            new GrowthReportExport($this->service->compareMonths($first, $second, $request->user()->isAdmin()), 'months'),
+            "growth-{$first}-vs-{$second}.xlsx",
+        );
+    }
+
+    /** @return array{0: Carbon, 1: Carbon} */
+    private function period(Request $request): array
+    {
         $request->validate([
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date', 'after_or_equal:from'],
@@ -49,19 +98,12 @@ class GrowthReportController extends Controller
             ]);
         }
 
-        $fresh = $request->boolean('fresh');
-        if ($fresh && ! RateLimiter::attempt('growth-report-fresh:'.$request->user()->id, self::FRESH_PER_MINUTE, fn () => true)) {
-            return $this->error('تم تحديث التقرير قبل قليل، حاول بعد دقيقة', 429);
-        }
-
-        return $this->success($this->service->getReport($from, $to, $request->user()->isAdmin(), $fresh));
+        return [$from, $to];
     }
 
-    /** مقارنة شهرين يختارهما المستخدم (first ثم second) — الشهر الجاري حتى الآن */
-    public function compareMonths(Request $request)
+    /** @return array{0: string, 1: string} */
+    private function months(Request $request): array
     {
-        $this->authorize('view-finance-reports');
-
         $currentMonth = now()->format('Y-m');
         $request->validate([
             'first' => ['required', 'date_format:Y-m', 'before_or_equal:'.$currentMonth],
@@ -71,10 +113,6 @@ class GrowthReportController extends Controller
             'second.before_or_equal' => 'لا يمكن اختيار شهر في المستقبل',
         ]);
 
-        return $this->success($this->service->compareMonths(
-            $request->string('first')->toString(),
-            $request->string('second')->toString(),
-            $request->user()->isAdmin(),
-        ));
+        return [$request->string('first')->toString(), $request->string('second')->toString()];
     }
 }

@@ -3,8 +3,11 @@
 namespace App\Exports;
 
 use App\Exports\Concerns\ArabicSheetStyling;
+use App\Models\Booking;
+use App\Models\Payment;
 use App\Models\SupportPackagePurchase;
 use App\Services\InvoicePdfService;
+use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithEvents;
@@ -24,6 +27,9 @@ class SupportPackagePurchasesExport implements FromQuery, ShouldAutoSize, WithEv
         'expired' => 'منتهي',
     ];
 
+    /** أول دفعة لكل طالب — تُحمَّل مرة واحدة للتصدير كله (Payment::firstPaidByStudent) */
+    private ?Collection $firstPayments = null;
+
     public function __construct(private readonly array $filters = []) {}
 
     public function title(): string
@@ -40,8 +46,9 @@ class SupportPackagePurchasesExport implements FromQuery, ShouldAutoSize, WithEv
                 'supportPackage' => fn ($q) => $q->withTrashed(),
             ])
             ->when(BookingsExport::statusesFor($this->filters['status'] ?? null), fn ($q, $statuses) => $q->whereIn('status', $statuses))
-            ->createdBetween($this->filters['date_from'] ?? null, $this->filters['date_to'] ?? null)
-            ->latest();
+            ->activityBetween($this->filters['date_from'] ?? null, $this->filters['date_to'] ?? null)
+            ->orderByRaw(Booking::ACTIVITY_DATE_SQL.' desc')
+            ->orderByDesc('id');
     }
 
     public function headings(): array
@@ -58,6 +65,7 @@ class SupportPackagePurchasesExport implements FromQuery, ShouldAutoSize, WithEv
             'الحالة',
             'تاريخ الحجز',
             'تاريخ الدفع',
+            'أول دفعة للطالب',
         ];
     }
 
@@ -75,7 +83,20 @@ class SupportPackagePurchasesExport implements FromQuery, ShouldAutoSize, WithEv
             self::STATUS_LABELS[$purchase->status] ?? $purchase->status,
             $purchase->created_at?->format('Y-m-d H:i'),
             $purchase->confirmed_at?->format('Y-m-d H:i'),
+            $this->firstPaymentLabel($purchase),
         ];
+    }
+
+    /** نعم/لا لما دُفع — فارغ لما لم يُدفع بعد */
+    private function firstPaymentLabel($purchase): ?string
+    {
+        if ($purchase->confirmed_at === null) {
+            return null;
+        }
+
+        $this->firstPayments ??= Payment::firstPaidByStudent();
+
+        return $this->firstPayments->get($purchase->student_id)?->support_package_purchase_id == $purchase->id ? 'نعم' : 'لا';
     }
 
     protected function totalColumns(): array
