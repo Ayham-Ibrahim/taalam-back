@@ -269,18 +269,27 @@ class AuthService
         $user->currentAccessToken()?->delete();
     }
 
-    /** يستبدل الصورة السابقة (إن وُجدت) بدل تركها يتيمة على القرص العام */
+    /**
+     * يستبدل الصورة السابقة (إن وُجدت) بدل تركها يتيمة على القرص العام —
+     * ينشئ نسخة مصغَّرة (160px) إضافة للكاملة (640px)، فأي كارد صغير (نتائج
+     * بحث، معلمون مميزون...) يحمّل النسخة الصغيرة فقط بدل الكاملة.
+     */
     public function updateAvatar(User $user, UploadedFile $file): User
     {
         $oldPath = $user->avatar_path ? Str::after($user->avatar_path, '/storage/') : null;
+        $oldThumbPath = $user->avatar_thumb_path ? Str::after($user->avatar_thumb_path, '/storage/') : null;
 
         $url = FileStorage::storeFile($file, 'avatars', 'img');
+        $thumbUrl = FileStorage::storeFile($file, 'avatars', 'img', 'public', 160);
 
         if ($oldPath) {
             Storage::disk('public')->delete($oldPath);
         }
+        if ($oldThumbPath) {
+            Storage::disk('public')->delete($oldThumbPath);
+        }
 
-        $user->update(['avatar_path' => $url]);
+        $user->update(['avatar_path' => $url, 'avatar_thumb_path' => $thumbUrl]);
 
         return $user;
     }
@@ -295,7 +304,12 @@ class AuthService
     {
         if ($user->avatar_path) {
             Storage::disk('public')->delete(Str::after($user->avatar_path, '/storage/'));
-            $user->update(['avatar_path' => null]);
+        }
+        if ($user->avatar_thumb_path) {
+            Storage::disk('public')->delete(Str::after($user->avatar_thumb_path, '/storage/'));
+        }
+        if ($user->avatar_path || $user->avatar_thumb_path) {
+            $user->update(['avatar_path' => null, 'avatar_thumb_path' => null]);
         }
 
         return $user;

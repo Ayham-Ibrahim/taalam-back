@@ -105,7 +105,7 @@ class TeacherSearchController extends Controller
                 });
             })
             ->with([
-                'user:id,name,avatar_path',
+                'user:id,name,avatar_path,avatar_thumb_path',
                 'subjects:id,name_ar',
                 'curricula:id,name_ar',
                 'languages:id,name_ar,code',
@@ -166,7 +166,7 @@ class TeacherSearchController extends Controller
             ->where('teachers.status', 'verified')
             ->joinSub($subscriptionCounts, 'subs', 'subs.teacher_id', '=', 'teachers.id')
             ->with([
-                'user:id,name,avatar_path',
+                'user:id,name,avatar_path,avatar_thumb_path',
                 'subjects:id,name_ar',
                 'curricula:id,name_ar',
                 'languages:id,name_ar,code',

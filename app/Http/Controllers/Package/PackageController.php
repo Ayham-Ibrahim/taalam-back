@@ -78,10 +78,10 @@ class PackageController extends Controller
      * خاص، بنفس منطق TeacherSearchController العام. المعلم غير الموثّق لا تظهر باقاته.
      */
     /**
-     * عمداً status='active' فقط، لا scopeBookable() — باقة جماعية انتهت كل
-     * جلساتها يجب أن تبقى ظاهرة للطالب موسومة "منتهية" (PackagesSection.jsx
-     * يعرض هذا الوسم فعلاً)، لا أن تختفي بصمت من القائمة. المنع الفعلي من
-     * الحجز يبقى عبر Package::isBookable() في BookingService/busySlots، لا هنا.
+     * scopeBookable() — باقة جماعية انتهت كل جلساتها (لا موعد مستقبلي) تختفي
+     * كلياً من قائمة الطالب العامة بدل أن تبقى ظاهرة موسومة "منتهية"، نفس
+     * منطق استثناء الباقات المنتهية بمنتقي ويدجت "عرض خاص" بالهيرو تماماً.
+     * الباقات الفردية تبقى كما هي دائماً (bookable() لا تستثنيها إطلاقاً).
      */
     public function indexForTeacher(Request $request, Teacher $teacher)
     {
@@ -89,7 +89,7 @@ class PackageController extends Controller
 
         $packages = Package::query()
             ->where('teacher_id', $teacher->id)
-            ->where('status', 'active')
+            ->bookable()
             // مسار عام بلا auth:sanctum — التوكن (إن أُرسل) يُقرأ يدوياً: باقات الحملة لحسابات الحملة فقط
             ->visibleTo($request->user('sanctum'))
             ->with(['subject:id,name_ar', 'curricula:id,name_ar', 'stages', 'schedules'])

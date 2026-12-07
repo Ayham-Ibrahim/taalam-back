@@ -15,7 +15,22 @@ class UpdatePageContentRequest extends FormRequest
     {
         return [
             'content' => ['required', 'array'],
-            'content.*' => ['nullable', 'string', 'max:1000'],
+            // كل حقل عادي نص بسيط — ما عدا "faqs" (قائمة ديناميكية، راجع
+            // FaqListEditor.jsx) التي تُفحَص بقواعدها الخاصة أدناه فتُستثنى هنا
+            'content.*' => [
+                'nullable',
+                function ($attribute, $value, $fail) {
+                    if (is_array($value)) {
+                        return;
+                    }
+                    if (! is_null($value) && (! is_string($value) || mb_strlen($value) > 1000)) {
+                        $fail('القيمة طويلة جداً أو غير صالحة.');
+                    }
+                },
+            ],
+            'content.faqs' => ['nullable', 'array', 'max:50'],
+            'content.faqs.*.question' => ['required', 'string', 'max:300'],
+            'content.faqs.*.answer' => ['required', 'string', 'max:2000'],
         ];
     }
 
