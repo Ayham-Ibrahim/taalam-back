@@ -109,11 +109,19 @@ class HeroImageController extends Controller
             'badge_text' => $request->string('badge_text')->toString() ?: null,
             'heading' => $request->string('heading')->toString() ?: null,
             'subtitle' => $request->string('subtitle')->toString() ?: null,
+            // لون خلفية الوسم/الزر — متاحان لكل الأنماط، فاضي = اللون الافتراضي بالفرونت
+            'tag_color' => $request->string('tag_color')->toString() ?: null,
+            'button_color' => $request->string('button_color')->toString() ?: null,
         ];
 
         $specific = match ($type) {
             'photo' => ['ctas' => $this->buildCtas($request)],
-            'package_offer' => ['package_id' => $request->integer('package_id')],
+            'package_offer' => [
+                'package_id' => $request->integer('package_id'),
+                // سعر قديم وهمي يُدخَل يدوياً لعرضه مشطوباً فوق سعر الباقة الحقيقي —
+                // لا علاقة له بسعر الباقة الفعلي بقاعدة البيانات
+                'old_price' => $request->filled('old_price') ? (float) $request->input('old_price') : null,
+            ],
             'campaign_countdown' => [
                 'discount_percent' => $request->integer('discount_percent'),
                 'ends_at' => $request->string('ends_at')->toString(),
@@ -174,6 +182,11 @@ class HeroImageController extends Controller
             'subjectCount' => null,
             // أزرار CTA المخصَّصة — نمط "صورة عادية" فقط، حتى اثنين؛ فاضية = الأزرار الافتراضية
             'ctas' => $item->config['ctas'] ?? [],
+            // لون خلفية الوسم/الزر — متاحان لكل الأنماط، فاضي = اللون الافتراضي بالفرونت
+            'tagColor' => $item->config['tag_color'] ?? null,
+            'buttonColor' => $item->config['button_color'] ?? null,
+            // سعر قديم وهمي (نمط "عرض خاص" فقط) — يُعرض مشطوباً فوق سعر الباقة الحقيقي
+            'oldPrice' => $item->config['old_price'] ?? null,
         ];
 
         $packageId = $item->config['package_id'] ?? null;

@@ -21,6 +21,12 @@ class StoreHeroImageRequest extends FormRequest
             'type' => ['nullable', 'string', 'in:photo,package_offer,campaign_countdown,subject_picker,featured_teachers'],
             // required_if يفرض وجود package_id فقط لما النمط عرض باقة، لا لصورة عادية
             'package_id' => ['required_if:type,package_offer', 'nullable', 'integer', 'exists:packages,id'],
+            // سعر قديم وهمي يُدخَل يدوياً لعرضه مشطوباً فوق سعر الباقة الحقيقي — نمط
+            // "عرض خاص" فقط، لا علاقة له بسعر الباقة الفعلي بقاعدة البيانات
+            'old_price' => ['nullable', 'numeric', 'min:0'],
+            // لون خلفية الوسم/الزر — متاحان لكل الأنماط، فاضي = اللون الافتراضي بالفرونت
+            'tag_color' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'button_color' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
             // حقول نمط "حملة/عدّ تنازلي" — العنوان والوصف والشارة اختيارية (تستبدل نص
             // الهيرو الافتراضي لو مُلئت)، الخصم وتاريخ الانتهاء إلزاميان له تحديداً
             'badge_text' => ['nullable', 'string', 'max:100'],
@@ -59,6 +65,9 @@ class StoreHeroImageRequest extends FormRequest
             'ends_at.after' => 'موعد انتهاء العرض يجب أن يكون بالمستقبل',
             'ctas.max' => 'يمكن إضافة زرّين دعوة لإجراء كحد أقصى',
             'ctas.*.color.regex' => 'لون الزر يجب أن يكون كود hex صالح مثل #3B5998',
+            'old_price.numeric' => 'السعر القديم يجب أن يكون رقماً',
+            'tag_color.regex' => 'لون الوسم يجب أن يكون كود hex صالح مثل #3B5998',
+            'button_color.regex' => 'لون الزر يجب أن يكون كود hex صالح مثل #3B5998',
         ];
     }
 }

@@ -378,7 +378,7 @@ class SettingsSeeder extends Seeder
             // ═══════ محتوى الصفحة الرئيسية ═══════
             [
                 'key' => 'hero_slide_interval_seconds',
-                'value' => '6',
+                'value' => '8',
                 'type' => 'integer',
                 'group' => 'content',
                 'label_ar' => 'مدة عرض كل صورة بقسم الهيرو (بالثواني)',

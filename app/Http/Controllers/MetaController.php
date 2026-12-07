@@ -140,7 +140,7 @@ class MetaController extends Controller
     public function heroSettings(SettingsService $settings)
     {
         return $this->success([
-            'slideIntervalSeconds' => $settings->get('hero_slide_interval_seconds', 6),
+            'slideIntervalSeconds' => $settings->get('hero_slide_interval_seconds', 8),
         ]);
     }
 

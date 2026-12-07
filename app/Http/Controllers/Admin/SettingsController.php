@@ -16,14 +16,14 @@ class SettingsController extends Controller
         $this->authorize('viewAny', Setting::class);
 
         $settings = Setting::all()->map(fn (Setting $setting) => [
-            'key' => $setting->key,
-            'category' => $setting->group,
-            'label' => $setting->label_ar,
-            'description' => $setting->description,
-            'type' => $setting->type,
-            'value' => $setting->castValue(),
-            'isEditable' => $setting->is_editable,
-        ]);
+                'key' => $setting->key,
+                'category' => $setting->group,
+                'label' => $setting->label_ar,
+                'description' => $setting->description,
+                'type' => $setting->type,
+                'value' => $setting->castValue(),
+                'isEditable' => $setting->is_editable,
+            ]);
 
         return $this->success($settings);
     }

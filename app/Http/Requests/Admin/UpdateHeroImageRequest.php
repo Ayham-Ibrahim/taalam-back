@@ -20,6 +20,9 @@ class UpdateHeroImageRequest extends FormRequest
             'background_image' => ['nullable', 'image', 'max:5120', 'mimes:jpeg,jpg,png'],
             'type' => ['nullable', 'string', 'in:photo,package_offer,campaign_countdown,subject_picker,featured_teachers'],
             'package_id' => ['required_if:type,package_offer', 'nullable', 'integer', 'exists:packages,id'],
+            'old_price' => ['nullable', 'numeric', 'min:0'],
+            'tag_color' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'button_color' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
             'badge_text' => ['nullable', 'string', 'max:100'],
             'heading' => ['nullable', 'string', 'max:200'],
             'subtitle' => ['nullable', 'string', 'max:500'],
@@ -51,6 +54,9 @@ class UpdateHeroImageRequest extends FormRequest
             'ends_at.after' => 'موعد انتهاء العرض يجب أن يكون بالمستقبل',
             'ctas.max' => 'يمكن إضافة زرّين دعوة لإجراء كحد أقصى',
             'ctas.*.color.regex' => 'لون الزر يجب أن يكون كود hex صالح مثل #3B5998',
+            'old_price.numeric' => 'السعر القديم يجب أن يكون رقماً',
+            'tag_color.regex' => 'لون الوسم يجب أن يكون كود hex صالح مثل #3B5998',
+            'button_color.regex' => 'لون الزر يجب أن يكون كود hex صالح مثل #3B5998',
         ];
     }
 }
