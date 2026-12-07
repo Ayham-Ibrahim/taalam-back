@@ -32,6 +32,11 @@ class ClassSessionResource extends JsonResource
         $pendingRescheduleRequest = $this->relationLoaded('rescheduleRequests')
             ? $this->rescheduleRequests->first()
             : null;
+        // الطلب يحسب مهلة الرد من مدة جلسته — الجلسة المحمّلة نفسها بلا استعلام إضافي. على نسخة
+        // بلا علاقات: ربطها بعنصر rescheduleRequests نفسه يجعل تسلسل reschedule_requests دائرياً
+        $pendingRescheduleRequest = $pendingRescheduleRequest
+            ? (clone $pendingRescheduleRequest)->setRelation('session', $this->resource->withoutRelations())
+            : null;
 
         return [
             'id' => $this->id,
