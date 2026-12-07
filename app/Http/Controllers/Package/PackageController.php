@@ -51,7 +51,10 @@ class PackageController extends Controller
             )
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
             ->when($request->filled('audience'), fn ($q) => $q->where('audience', $request->string('audience')))
-            ->latest()
+            ->when($request->filled('subject_id'), fn ($q) => $q->where('subject_id', $request->integer('subject_id')))
+            // منتقي باقات نمط "عرض خاص" بالهيرو (لوحة الأدمن) — يحتاج ترتيب بالسعر
+            ->when($request->string('sort')->toString() === 'price_asc', fn ($q) => $q->orderBy('student_price'))
+            ->when($request->string('sort')->toString() !== 'price_asc', fn ($q) => $q->latest())
             ->paginate($request->integer('per_page', 20));
 
         return $this->paginate($packages->through(fn (Package $package) => $this->resourceFor($package, $user)));

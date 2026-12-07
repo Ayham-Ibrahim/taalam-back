@@ -154,6 +154,7 @@ Route::get('meta/stats', [MetaController::class, 'stats']);
 Route::get('meta/filters', [MetaController::class, 'filters']);
 Route::get('meta/contact-info', [MetaController::class, 'contactInfo']);
 Route::get('meta/hero-settings', [MetaController::class, 'heroSettings']);
+Route::get('meta/top-subjects', [MetaController::class, 'topSubjects']);
 
 // رسالة زائر غير مسجَّل من نموذج "تواصل معنا" — بلا حساب، برقم هاتفه فقط (ComplaintService::fileGuest)
 Route::middleware('throttle:guest-complaint')->post('complaints/guest', [ComplaintController::class, 'storeGuest']);
@@ -495,6 +496,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('admin/seo/{pageKey}/keywords/import', [SeoSettingController::class, 'importKeywords']);
     Route::put('admin/content/{pageKey}', [PageContentController::class, 'update']);
     Route::middleware('throttle:uploads')->post('admin/hero-images', [HeroImageController::class, 'store']);
+    // POST لا PUT عمداً — يستقبل أحياناً ملف صورة جديد (multipart/form-data)
+    Route::middleware('throttle:uploads')->post('admin/hero-images/{heroImage}/update', [HeroImageController::class, 'update']);
     Route::delete('admin/hero-images/{heroImage}', [HeroImageController::class, 'destroy']);
     Route::post('admin/hero-images/{heroImage}/reorder', [HeroImageController::class, 'reorder']);
     Route::get('admin/audit-log', [AuditLogController::class, 'index']);
