@@ -19,7 +19,9 @@ class EscalateRescheduleRequestsJob implements ShouldQueue
 
     public function handle(RescheduleService $rescheduleService): void
     {
-        $rescheduleService->escalateTimedOut();
+        // الإغلاق أولاً: طلب مهلته نهاية جلسته (لم يبقَ قبلها وقت للتصعيد) يُغلق عند نهايتها
+        // بلا تصعيد للأدمن لا معنى له
         $rescheduleService->expireStale();
+        $rescheduleService->escalateTimedOut();
     }
 }
