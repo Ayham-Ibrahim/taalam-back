@@ -11,14 +11,14 @@ use Maatwebsite\Excel\Facades\Excel;
  * استيراد كلمات مفتاحية (ملف Excel/CSV بعمود "keyword") لصفحة سيو واحدة —
  * تُدمَج (بلا تكرار) مع الكلمات الموجودة مسبقاً لنفس الصفحة ثم تُخزَّن. نفس
  * نمط ReviewImportService: معالجة متزامنة بلا Job/قائمة انتظار لأن حجم ملف
- * كلمات مفتاحية صغير دائماً (عشرات الصفوف).
+ * كلمات مفتاحية يبقى صغيراً نسبياً حتى مع آلاف الصفوف.
  */
 class SeoKeywordImportService
 {
-    private const MAX_ROWS = 500;
+    private const MAX_ROWS = 2000;
 
-    /** عمود السيو keywords نفسه محدود بـ500 حرف (راجع migration جدول seo_settings) */
-    private const MAX_TOTAL_LENGTH = 500;
+    /** يطابق قيد UpdateSeoSettingRequest (عمود keywords صار TEXT، راجع migration 2026_12_06_105340) */
+    private const MAX_TOTAL_LENGTH = 20000;
 
     /** @return array{added: int, duplicates: int, keywords: string} */
     public function importForPage(string $pageKey, UploadedFile $file): array

@@ -16,7 +16,7 @@ class UpdateSeoSettingRequest extends FormRequest
         return [
             'title' => ['nullable', 'string', 'max:200'],
             'description' => ['nullable', 'string', 'max:500'],
-            'keywords' => ['nullable', 'string', 'max:500'],
+            'keywords' => ['nullable', 'string', 'max:20000'],
             'og_image' => ['nullable', 'string', 'max:2048'],
             'noindex' => ['nullable', 'boolean'],
         ];

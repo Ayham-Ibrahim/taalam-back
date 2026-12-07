@@ -45,6 +45,7 @@ class Teacher extends Model
         'city',
         'age_groups',
         'teaching_methods',
+        'teaching_mode',
         'exam_prep',
         'timezone',
         'max_daily_sessions',
