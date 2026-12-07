@@ -27,7 +27,8 @@ class RescheduleRequestController extends Controller
             ->with([
                 'requester:id,name,timezone',
                 'booking.student.user:id,name,timezone',
-                'session:id,teacher_id,booking_id',
+                // duration_min: مهلة رد الطرف الآخر على نقل الموعد = نهاية الجلسة (awaitsCounterpartyResponse)
+                'session:id,teacher_id,booking_id,duration_min',
                 'session.teacher.user:id,name',
                 'session.attendees:id,class_session_id,student_id',
                 'session.attendees.student.user:id,name,timezone',

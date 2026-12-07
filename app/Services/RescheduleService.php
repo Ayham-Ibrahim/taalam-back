@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Jobs\EndBbbMeetingJob;
 use App\Models\ClassSession;
 use App\Models\RescheduleRequest;
+use App\Models\SessionJoinLog;
 use App\Models\User;
 use App\Notifications\RescheduleRequestEscalated;
 use App\Notifications\RescheduleRequestReviewed;
@@ -22,8 +24,9 @@ use Illuminate\Validation\ValidationException;
  *  - تلقائي (الافتراضي، reschedule_requires_admin = false): الطلب بموعد مقترح يذهب أولاً
  *    للطرف الآخر (counterparty_response = pending). موافقته تطبّق الموعد فوراً بلا أدمن؛
  *    رفضه أو انقضاء مهلته (EscalateRescheduleRequestsJob) يصعّد الطلب للأدمن (escalated).
- *  - يدوي: تبليغ الغياب بلا موعد مقترح، أو طلب لم يبقَ قبل جلسته وقت يكفي لرد الطرف
- *    الآخر، أو reschedule_requires_admin = true — يذهب للأدمن مباشرة كما كان سابقاً.
+ *    طلب نقل الموعد يبقى قابلاً لرد الطرف الآخر حتى نهاية الجلسة، حتى أثناءها (تأجيل باتفاق).
+ *  - يدوي: تبليغ الغياب بلا موعد مقترح، أو reschedule_requires_admin = true قبل الجلسة —
+ *    يذهب للأدمن مباشرة كما كان سابقاً.
  *
  * الطلب يبقى status = pending طوال المرحلتين؛ الأدمن يستطيع حسمه في أي لحظة منهما.
  * الفرق بين ما قبل/بعد 24 ساعة هو فقط within_free_window (يحدد الأولوية) وإلزامية السبب.
@@ -137,12 +140,21 @@ class RescheduleService
             ]);
         }
 
-        // لا شيء يضبط status='active' فعلياً، فجلسة بدأت أو انتهت زمنياً تبقى
-        // 'scheduled' وتفلت من الفحص أعلاه — نمنعها هنا بالوقت: بمجرد بلوغ
-        // موعد بدايتها لا معنى لطلب تغيير موعدها (بدأت / تعمل الآن / انتهت).
-        if (now()->gte($session->scheduled_at)) {
+        // لا شيء يضبط status='active' فعلياً، فجلسة انتهت زمنياً تبقى 'scheduled' وتفلت من
+        // الفحص أعلاه — نمنعها هنا بالوقت. أثناء الجلسة الطلب متاح: دخل الطرفان واتفقا على
+        // تأجيلها، فيوافق الطرف الآخر من داخلها حتى نهايتها (respond).
+        $sessionEndsAt = $session->scheduled_at->copy()->addMinutes($session->duration_min);
+        $inSession = now()->gte($session->scheduled_at);
+
+        if (now()->gte($sessionEndsAt)) {
             throw ValidationException::withMessages([
-                'session' => ['لا يمكن طلب تغيير موعد جلسة بدأت بالفعل أو انتهت'],
+                'session' => ['لا يمكن طلب تغيير موعد جلسة انتهت'],
+            ]);
+        }
+
+        if ($inSession && ! $proposedAt) {
+            throw ValidationException::withMessages([
+                'proposed_scheduled_at' => ['حدّد الموعد الجديد المتفق عليه لتأجيل الجلسة الجارية'],
             ]);
         }
 
@@ -189,7 +201,7 @@ class RescheduleService
             ]);
         }
 
-        $counterpartyDeadline = $proposedAt ? $this->counterpartyDeadlineFor($session->scheduled_at) : null;
+        $counterpartyDeadline = $proposedAt ? $this->rescheduleCounterpartyDeadline($session, $sessionEndsAt, $inSession) : null;
 
         $rescheduleRequest = RescheduleRequest::create([
             'class_session_id' => $session->id,
@@ -216,6 +228,25 @@ class RescheduleService
         }
 
         return $rescheduleRequest;
+    }
+
+    /**
+     * طلب نقل موعد بموعد مقترح يبقى عند الطرف الآخر حتى نهاية الجلسة. المهلة المُعادة هنا تحدد
+     * متى يُصعَّد للأدمن أيضاً: قبل الجلسة بالمهلة المعتادة، أو عند نهايتها إن لم يبقَ قبلها وقت
+     * يكفي. أثناء الجلسة يبقى عند الطرف الآخر حتى نهايتها (والأدمن يستطيع حسمه متى شاء).
+     * null = للأدمن وحده (reschedule_requires_admin) — إلا أثناء الجلسة: الطرفان فيها الآن.
+     */
+    private function rescheduleCounterpartyDeadline(ClassSession $session, Carbon $sessionEndsAt, bool $inSession): ?Carbon
+    {
+        if ($inSession) {
+            return $sessionEndsAt;
+        }
+
+        if ($this->settings->get('reschedule_requires_admin', false)) {
+            return null;
+        }
+
+        return $this->counterpartyDeadlineFor($session->scheduled_at) ?? $sessionEndsAt;
     }
 
     /**
@@ -320,13 +351,13 @@ class RescheduleService
 
                 // تُنشئ التعويضية وتُبلّغ الطرفين (MakeupSessionScheduled) — بفحص التعارض والأهلية من جديد
                 $this->sessions->scheduleMakeupByAgreement($session, $user, $newTime, $locked->id);
-            } elseif ($session->status !== 'scheduled' || now()->gte($session->scheduled_at) || $newTime->lte(now())) {
+            } elseif ($session->status !== 'scheduled' || $this->sessionEnded($session) || $newTime->lte(now())) {
                 throw ValidationException::withMessages([
-                    'status' => ['لم يعد ممكناً تطبيق هذا الموعد — الجلسة بدأت أو الموعد المقترح مضى'],
+                    'status' => ['لم يعد ممكناً تطبيق هذا الموعد — الجلسة انتهت أو الموعد المقترح مضى'],
                 ]);
             } else {
                 $this->assertNewTimeHasNoConflict($session, $newTime);
-                $this->applyNewTime($session, $newTime);
+                $deletedJoinLogs = $this->moveSession($session, $newTime);
             }
 
             $locked->update([
@@ -339,6 +370,7 @@ class RescheduleService
             $this->audit('reschedule.accepted_by_counterparty', $locked, [], [
                 'session_id' => $session->id,
                 'new_scheduled_at' => $newTime->toDateTimeString(),
+                'deleted_join_logs' => $deletedJoinLogs ?? 0,
             ], null, $user->id);
 
             return $newTime;
@@ -399,7 +431,7 @@ class RescheduleService
     }
 
     /**
-     * طلب معلّق فات وقته بلا حسم — بدأت الجلسة المراد نقلها أو مرّ الموعد المقترح — يُغلق
+     * طلب معلّق فات وقته بلا حسم — انتهت الجلسة المراد نقلها أو مرّ الموعد المقترح — يُغلق
      * expired ويُبلَّغ الطرفان (نفس حد respondUntil). بدونه يبقى pending للأبد، فيظهر لصاحبه
      * "بانتظار الإدارة" بلا نهاية، ويمنع اقتراح موعد تعويضي جديد للجلسة الفائتة. للأدمن بعدها
      * التعديل المباشر (adminReschedule) أو جدولة التعويضية (scheduleMakeupByAdmin).
@@ -413,7 +445,8 @@ class RescheduleService
             ->where(fn ($q) => $q
                 ->where(fn ($q) => $q->where('type', RescheduleRequest::TYPE_MAKEUP)->where('proposed_scheduled_at', '<=', now()))
                 ->orWhere(fn ($q) => $q->where('type', RescheduleRequest::TYPE_RESCHEDULE)
-                    ->where(fn ($q) => $q->where('current_scheduled_at', '<=', now())->orWhere('proposed_scheduled_at', '<=', now()))))
+                    ->where(fn ($q) => $q->where('proposed_scheduled_at', '<=', now())
+                        ->orWhereHas('session', fn ($s) => $s->whereRaw('DATE_ADD(scheduled_at, INTERVAL duration_min MINUTE) <= ?', [now()])))))
             ->get()
             ->each(function (RescheduleRequest $rescheduleRequest) use (&$expired) {
                 $updated = RescheduleRequest::whereKey($rescheduleRequest->id)
@@ -520,6 +553,43 @@ class RescheduleService
     /**
      * تطبيق موعد جديد على الجلسة — مشترك بين موافقة الأدمن وقبول الطرف الآخر.
      */
+    private function sessionEnded(ClassSession $session): bool
+    {
+        return now()->gte($session->scheduled_at->copy()->addMinutes($session->duration_min));
+    }
+
+    /**
+     * نقل جلسة فردية لموعدها الجديد بعد فحص التعارض. دخول الطرفين للموعد القديم (أثناء الجلسة
+     * أو دخول مبكر قبلها) يُحذف، فلا يُحتسب حضوراً أو غياباً في الموعد الجديد عند إغلاقه
+     * (completeEndedSessions). يُعيد عدد سجلات الدخول المحذوفة.
+     */
+    private function moveSession(ClassSession $session, Carbon $newTime): int
+    {
+        $deletedJoinLogs = SessionJoinLog::where('class_session_id', $session->id)->delete();
+        $this->endOldMeetingAfterCommit($session, $session->scheduled_at->copy());
+
+        $this->applyNewTime($session, $newTime);
+
+        return $deletedJoinLogs;
+    }
+
+    /**
+     * اجتماع الموعد القديم قد يكون مفتوحاً: الجلسة جارية، أو جُهّزت غرفتها قبيل موعدها
+     * (PREWARM_MINUTES) بمدة تنتهي مع الموعد القديم فيُقطع بها الموعد الجديد. يُنهى بعد حفظ النقل،
+     * فيخرج الطرفان ويدخلان من جديد في الموعد الجديد — بسجل دخول جديد يُحتسب به الحضور بدل البقاء
+     * في الغرفة بلا سجل (غياب) — وتُعاد الغرفة عند الانضمام بمدة الموعد الجديد. يُنهى مهما قرب
+     * الموعد الجديد، في الخلفية (EndBbbMeetingJob) فلا ينتظر من قبِل النقل رد BBB، وفشله لا يُلغي النقل.
+     */
+    private function endOldMeetingAfterCommit(ClassSession $session, Carbon $previousTime): void
+    {
+        if (! $session->bbb_meeting_id || ! $session->bbb_moderator_pw
+            || now()->lt($previousTime->copy()->subMinutes(SessionService::PREWARM_MINUTES))) {
+            return;
+        }
+
+        EndBbbMeetingJob::dispatch($session->id, now()->toIso8601String())->afterCommit();
+    }
+
     private function applyNewTime(ClassSession $session, Carbon $newTime): void
     {
         $session->update([
@@ -687,10 +757,11 @@ class RescheduleService
             // تُنشئ التعويضية بالموعد المعتمد وتُبلّغ الطرفين (MakeupSessionScheduled) بشروط الأدمن
             $this->sessions->scheduleMakeupByAdmin($session, $admin, $newTime, $notes, $rescheduleRequest->id);
         } else {
-            // جلسة بدأت/انتهت لا يُنقل موعدها — وإلا تعود scheduled فيضيع حضورها ومستحقاتها
-            if ($session->status !== 'scheduled' || now()->gte($session->scheduled_at)) {
+            // جلسة انتهت لا يُنقل موعدها — وإلا تعود scheduled فيضيع حضورها ومستحقاتها. أثناء
+            // الجلسة متاح (تأجيل باتفاق الطرفين) ويُحذف دخولهما للموعد القديم (moveSession)
+            if ($session->status !== 'scheduled' || $this->sessionEnded($session)) {
                 throw ValidationException::withMessages([
-                    'status' => ['لا يمكن الموافقة — الجلسة بدأت أو انتهت'],
+                    'status' => ['لا يمكن الموافقة — الجلسة انتهت'],
                 ]);
             }
 
@@ -704,7 +775,7 @@ class RescheduleService
             // يتعارض مع نفس هذا الموعد المقترح (نفس مبدأ إعادة الفحص عند approveIndividualRequest).
             $this->assertNewTimeHasNoConflict($session, $newTime);
 
-            $this->applyNewTime($session, $newTime);
+            $this->moveSession($session, $newTime);
         }
 
         $rescheduleRequest->update([
@@ -729,8 +800,9 @@ class RescheduleService
      * meetingID وكلمة المرور فقط (لا وقت فيها)، فلا تُلمَس حقول BBB وروابط الانضمام.
      *
      * القيود تحمي المستحقات المالية ورصيد الحصص:
-     *   - جلسة scheduled لم تبدأ بعد فقط — الجلسة المنتهية/الملغاة قد تكون ضمن
-     *     مستحقات صُرفت فعلاً.
+     *   - جلسة scheduled لم تنتهِ بعد فقط — الجلسة المنتهية/الملغاة قد تكون ضمن
+     *     مستحقات صُرفت فعلاً. أثناء الجلسة متاح (تأجيل باتفاق الطرفين) ويُحذف دخول
+     *     الحاضرين للموعد القديم، فلا يُحتسب حضوراً أو غياباً في الموعد الجديد.
      *   - الموعد الجديد في المستقبل — وإلا يحوّلها completeEndedSessions إلى
      *     completed خلال دقيقة فتدخل المستحقات دون أن تُعقد.
      *   - لا حضور/غياب مسجَّل عليها (present/absent/partial) — هذا خصم فعلي من
@@ -745,9 +817,9 @@ class RescheduleService
             ]);
         }
 
-        if (now()->gte($session->scheduled_at)) {
+        if ($this->sessionEnded($session)) {
             throw ValidationException::withMessages([
-                'session' => ['لا يمكن تعديل موعد جلسة بدأت بالفعل أو انتهت'],
+                'session' => ['لا يمكن تعديل موعد جلسة انتهت'],
             ]);
         }
 
@@ -779,6 +851,9 @@ class RescheduleService
                 'scheduled_at' => $newTime,
                 'reminder_sent_at' => null,
             ]);
+
+            SessionJoinLog::where('class_session_id', $session->id)->delete();
+            $this->endOldMeetingAfterCommit($session, $previousTime);
 
             $session->attendees()->where('attendance', 'excused')->update([
                 'attendance' => 'registered',

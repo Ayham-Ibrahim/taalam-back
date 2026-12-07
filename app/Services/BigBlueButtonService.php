@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -119,6 +120,75 @@ class BigBlueButtonService
     {
         return filled(config('services.bbb.secret')) && filled($meetingId) && filled($token)
             && hash_equals($this->callbackToken($meetingId), $token);
+    }
+
+    /**
+     * وقت إنشاء الاجتماع الحالي على BBB (createTime) — null إن لم يكن موجوداً أو تعذّر السؤال.
+     * يميّز اجتماعاً قديماً من آخر أُعيد إنشاؤه بنفس meetingID.
+     */
+    public function meetingCreatedAt(string $meetingId): ?Carbon
+    {
+        if ($this->fakeRooms() || ! $this->isConfigured()) {
+            return null;
+        }
+
+        try {
+            $response = Http::timeout(10)->get($this->signedUrl('getMeetingInfo', [
+                'meetingID' => $meetingId,
+            ]));
+
+            $xml = $response->ok() ? @simplexml_load_string($response->body()) : null;
+
+            if ($xml === false || $xml === null || (string) $xml->returncode !== 'SUCCESS' || ! (int) $xml->createTime) {
+                return null;
+            }
+
+            return Carbon::createFromTimestampMs((int) $xml->createTime, config('app.timezone'));
+        } catch (Throwable $e) {
+            Log::warning('bbb.get_meeting_info_exception', ['meetingId' => $meetingId, 'message' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /**
+     * يُنهي الاجتماع ويُخرج كل من فيه. اجتماع غير موجود (لم يُنشأ أو انتهى مسبقاً) = نجاح — المطلوب
+     * ألا يبقى مفتوحاً. الانضمام التالي يعيد إنشاءه بنفس meetingID (SessionService::resolveJoinUrl).
+     */
+    public function endMeeting(string $meetingId, string $moderatorPw): bool
+    {
+        if ($this->fakeRooms()) {
+            return true;
+        }
+
+        if (! $this->isConfigured()) {
+            return false;
+        }
+
+        try {
+            $response = Http::timeout(10)->get($this->signedUrl('end', [
+                'meetingID' => $meetingId,
+                'password' => $moderatorPw,
+            ]));
+
+            $xml = $response->ok() ? @simplexml_load_string($response->body()) : null;
+            $success = $xml !== false && $xml !== null
+                && ((string) $xml->returncode === 'SUCCESS' || (string) $xml->messageKey === 'notFound');
+
+            if (! $success) {
+                Log::warning('bbb.end_meeting_failed', [
+                    'meetingId' => $meetingId,
+                    'status' => $response->status(),
+                    'body' => $response->body(),
+                ]);
+            }
+
+            return $success;
+        } catch (Throwable $e) {
+            Log::warning('bbb.end_meeting_exception', ['meetingId' => $meetingId, 'message' => $e->getMessage()]);
+
+            return false;
+        }
     }
 
     /**
