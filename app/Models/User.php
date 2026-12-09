@@ -33,6 +33,7 @@ class User extends Authenticatable
         'primary_user_id',
         'password',
         'avatar_path',
+        'avatar_thumb_path',
         'gender',
         'locale',
         'timezone',

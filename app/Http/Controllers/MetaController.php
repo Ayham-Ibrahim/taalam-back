@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Booking;
 use App\Models\ClassSession;
 use App\Models\CourseField;
 use App\Models\Curriculum;
@@ -139,7 +140,38 @@ class MetaController extends Controller
     public function heroSettings(SettingsService $settings)
     {
         return $this->success([
-            'slideIntervalSeconds' => $settings->get('hero_slide_interval_seconds', 6),
+            'slideIntervalSeconds' => $settings->get('hero_slide_interval_seconds', 8),
         ]);
+    }
+
+    /**
+     * المواد الأكثر طلباً فعلياً — عدد الطلاب الفريدين المشتركين باقات تلك
+     * المادة (نفس منطق TeacherSearchController::featured لكن مجمَّعاً بالمادة
+     * لا بالمعلم). يستخدمه ويدجت "اختيار سريع للمواد" بالهيرو — تلقائي
+     * بالكامل، بلا اختيار يدوي من الأدمن.
+     */
+    public function topSubjects(Request $request)
+    {
+        $limit = min(8, max(1, $request->integer('limit', 4)));
+
+        $subjects = Cache::remember("meta:top-subjects:{$limit}", self::CACHE_TTL, function () use ($limit) {
+            $subjectCounts = Booking::query()
+                ->join('packages', 'packages.id', '=', 'bookings.package_id')
+                ->whereIn('bookings.status', ['confirmed', 'active', 'completed'])
+                ->whereNotNull('bookings.student_id')
+                ->whereNotNull('packages.subject_id')
+                ->selectRaw('packages.subject_id, COUNT(DISTINCT bookings.student_id) as student_count')
+                ->groupBy('packages.subject_id');
+
+            return Subject::query()
+                ->where('subjects.is_active', true)
+                ->joinSub($subjectCounts, 'subs', 'subs.subject_id', '=', 'subjects.id')
+                ->orderByDesc('subs.student_count')
+                ->limit($limit)
+                ->get(['subjects.id', 'subjects.name_ar'])
+                ->map(fn (Subject $s) => ['id' => $s->id, 'name' => $s->name_ar]);
+        });
+
+        return $this->success($subjects);
     }
 }

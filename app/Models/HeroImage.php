@@ -6,10 +6,10 @@ use Illuminate\Database\Eloquent\Model;
 
 class HeroImage extends Model
 {
-    protected $fillable = ['path', 'sort_order', 'gradient'];
+    protected $fillable = ['path', 'background_path', 'type', 'config', 'sort_order', 'gradient'];
 
     protected function casts(): array
     {
-        return ['gradient' => 'array'];
+        return ['gradient' => 'array', 'config' => 'array'];
     }
 }

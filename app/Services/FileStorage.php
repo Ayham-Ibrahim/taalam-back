@@ -103,21 +103,26 @@ class FileStorage
             $fileName = preg_replace('/[^A-Za-z0-9_\-]/', '', $fileName);
 
             if ($suffix === 'img') {
-                $resized = self::resizeImage($file->getRealPath(), $extension, $maxImageDimension);
+                $compressed = self::compressImage($file->getRealPath(), $maxImageDimension);
             }
 
-            if (isset($resized) && $resized !== null) {
-                // تصغير حقيقي قبل التخزين (أفاتار/صور غاليري) — يقلّل حجم الملف المرسَل
-                // للمتصفح لاحقاً (راجع PageSpeed "تحسين عرض الصور")؛ يطبَّق فقط على رفعات
-                // جديدة من الآن فصاعداً، الملفات القديمة المخزَّنة لا تُمس إطلاقاً.
-                Storage::disk($disk)->put($folderName.'/'.$fileName.'.'.$extension, $resized);
-                $path = $folderName.'/'.$fileName.'.'.$extension;
+            // الامتداد الفعلي المخزَّن قد يختلف عن امتداد الرفع الأصلي (compressImage
+            // يحوّل أي صورة فوتوغرافية بلا شفافية حقيقية لـJPEG دائماً، أصغر بعدة
+            // أضعاف من PNG لنفس المحتوى — راجع توثيق compressImage)
+            $storedExtension = isset($compressed) && $compressed !== null ? $compressed['extension'] : $extension;
+
+            if (isset($compressed) && $compressed !== null) {
+                // ضغط/تصغير حقيقي قبل التخزين (أفاتار/صور الهيرو/غاليري) — يقلّل حجم
+                // الملف المرسَل للمتصفح لاحقاً (راجع PageSpeed "تحسين عرض الصور")؛
+                // يطبَّق فقط على رفعات جديدة من الآن فصاعداً، الملفات القديمة المخزَّنة لا تُمس إطلاقاً.
+                Storage::disk($disk)->put($folderName.'/'.$fileName.'.'.$storedExtension, $compressed['binary']);
+                $path = $folderName.'/'.$fileName.'.'.$storedExtension;
             } else {
                 $path = $file->storeAs($folderName, $fileName.'.'.$extension, $disk);
             }
 
             if ($disk !== 's3') {
-                $expectedPath = Storage::disk($disk)->path($folderName.'/'.$fileName.'.'.$extension);
+                $expectedPath = Storage::disk($disk)->path($folderName.'/'.$fileName.'.'.$storedExtension);
                 $actualPath = Storage::disk($disk)->path($path);
 
                 if ($actualPath !== $expectedPath) {
@@ -143,16 +148,22 @@ class FileStorage
     }
 
     /**
-     * يصغّر صورة مرفوعة إلى حد أقصى $maxDimension بكسل لأطول ضلع إن كانت أكبر
-     * من ذلك — الافتراضي 640px يغطي أفاتار/غاليري (أكبر حجم عرض فعلي بالواجهة
-     * دائرة 260px مضروبة بشاشات Retina)، أما استدعاءات أكبر (متلاً صور الهيرو)
-     * فتُمرِّر حداً أعلى يناسب عرضها الفعلي الأكبر بكثير. لا يكبّر صورة أصغر
-     * من الحد، ولا يغيّر امتداد الملف (jpeg يبقى jpeg، png يبقى png). يعيد
-     * null إن تعذّر التصغير (GD غير مفعّل على السيرفر، أو الصورة أصلاً أصغر
-     * من الحد، أو فشل فك ترميزها) فيُخزَّن الملف الأصلي كما هو دون أي تغيير
-     * في السلوك.
+     * يضغط/يصغّر صورة مرفوعة — دائماً، لا فقط حين تتجاوز أبعادها $maxDimension
+     * (كانت نسخة سابقة تتجاهل الصور "الصغيرة أصلاً أبعاداً" فتُخزَّن خاماً بلا
+     * أي ضغط، رغم احتمال وزنها الضخم فعلياً كملف PNG غير مضغوط جيداً). الافتراضي
+     * 640px يغطي أفاتار/غاليري (أكبر حجم عرض فعلي بالواجهة دائرة 260px مضروبة
+     * بشاشات Retina)، أما استدعاءات أكبر (متلاً صور الهيرو) فتُمرِّر حداً أعلى
+     * يناسب عرضها الفعلي الأكبر بكثير.
+     *
+     * الامتداد المُعاد قد يختلف عن امتداد الرفع الأصلي: أي صورة بلا شفافية
+     * حقيقية (الحالة الشائعة — صورة فوتوغرافية عادية ولو رُفعت كـPNG) تُحوَّل
+     * JPEG دائماً، أصغر بعدة أضعاف من PNG لنفس المحتوى الفوتوغرافي تماماً؛
+     * الشفافية الحقيقية (نادرة بهذه الحالات) وحدها تُبقي الصورة PNG.
+     *
+     * يعيد null إن تعذّر الضغط (GD غير مفعّل على السيرفر أو فشل فك الترميز)
+     * فيُخزَّن الملف الأصلي كما هو دون أي تغيير في السلوك.
      */
-    private static function resizeImage(string $sourcePath, string $extension, int $maxDimension = 640): ?string
+    private static function compressImage(string $sourcePath, int $maxDimension = 640): ?array
     {
         if (! function_exists('imagecreatefromstring')) {
             return null;
@@ -168,42 +179,72 @@ class FileStorage
         $width = imagesx($image);
         $height = imagesy($image);
 
-        if ($width <= $maxDimension && $height <= $maxDimension) {
+        if (max($width, $height) > $maxDimension) {
+            $ratio = $maxDimension / max($width, $height);
+            $newWidth = max(1, (int) round($width * $ratio));
+            $newHeight = max(1, (int) round($height * $ratio));
+
+            $resized = imagescale($image, $newWidth, $newHeight);
             imagedestroy($image);
 
-            return null;
+            if ($resized === false) {
+                return null;
+            }
+
+            $image = $resized;
         }
 
-        $extension = strtolower($extension);
-        $isPng = $extension === 'png';
+        $hasTransparency = self::hasRealTransparency($image);
 
-        if ($isPng) {
+        if ($hasTransparency) {
             imagealphablending($image, false);
             imagesavealpha($image, true);
+            ob_start();
+            imagepng($image, null, 6);
+            $binary = ob_get_clean();
+            imagedestroy($image);
+            $extension = 'png';
+        } else {
+            // خلفية بيضاء خلف أي شفافية زخرفية غير مؤثّرة قبل الترميز JPEG (لا يدعم ألفا)
+            $currentWidth = imagesx($image);
+            $currentHeight = imagesy($image);
+            $flat = imagecreatetruecolor($currentWidth, $currentHeight);
+            imagefill($flat, 0, 0, imagecolorallocate($flat, 255, 255, 255));
+            imagecopy($flat, $image, 0, 0, 0, 0, $currentWidth, $currentHeight);
+            imagedestroy($image);
+
+            ob_start();
+            imagejpeg($flat, null, 82);
+            $binary = ob_get_clean();
+            imagedestroy($flat);
+            $extension = 'jpg';
         }
 
-        $ratio = min($maxDimension / $width, $maxDimension / $height);
-        $newWidth = max(1, (int) round($width * $ratio));
-        $newHeight = max(1, (int) round($height * $ratio));
+        return $binary ? ['binary' => $binary, 'extension' => $extension] : null;
+    }
 
-        $resized = imagescale($image, $newWidth, $newHeight);
-        imagedestroy($image);
+    /**
+     * يفحص عيّنة من بكسلات الصورة (لا كل بكسل، توفيراً للأداء) بحثاً عن أي ألفا
+     * غير معدوم فعلياً — يكفي لتمييز صورة ذات شفافية حقيقية (شعار، أيقونة) عن
+     * صورة فوتوغرافية عادية رُفعت صدفة بصيغة PNG بقناة ألفا فارغة بالكامل.
+     */
+    private static function hasRealTransparency($image): bool
+    {
+        $width = imagesx($image);
+        $height = imagesy($image);
+        $stepX = max(1, (int) ($width / 50));
+        $stepY = max(1, (int) ($height / 50));
 
-        if ($resized === false) {
-            return null;
+        for ($y = 0; $y < $height; $y += $stepY) {
+            for ($x = 0; $x < $width; $x += $stepX) {
+                $alpha = (imagecolorat($image, $x, $y) >> 24) & 0x7F;
+                if ($alpha > 0) {
+                    return true;
+                }
+            }
         }
 
-        if ($isPng) {
-            imagealphablending($resized, false);
-            imagesavealpha($resized, true);
-        }
-
-        ob_start();
-        $isPng ? imagepng($resized, null, 6) : imagejpeg($resized, null, 82);
-        $binary = ob_get_clean();
-        imagedestroy($resized);
-
-        return $binary ?: null;
+        return false;
     }
 
     /**

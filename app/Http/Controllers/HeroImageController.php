@@ -3,24 +3,29 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\Admin\StoreHeroImageRequest;
+use App\Http\Requests\Admin\UpdateHeroImageRequest;
 use App\Models\HeroImage;
+use App\Models\Package;
 use App\Services\FileStorage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
- * إدارة صور الهيرو العائمة بالصفحة الرئيسية — تجربة محلية (دوّار صور الهيرو
- * الذي استبدل صورة hero-teacher.webp الثابتة). القائمة فاضية افتراضياً، فتعرض
- * الواجهة الصورة الأصلية الافتراضية حتى يرفع الأدمن صوراً من هذه الشاشة.
+ * إدارة صور/ويدجيتات الهيرو العائمة بالصفحة الرئيسية. كل صف إما نمط 'photo'
+ * (صورة وتدرّج بس، السلوك الأصلي) أو نمط تفاعلي (مثلاً 'package_offer' —
+ * بطاقة عرض باقة حقيقية). القائمة فاضية افتراضياً، فتعرض الواجهة الصورة
+ * الأصلية الافتراضية حتى يرفع الأدمن صوراً/ويدجيتات من هذه الشاشة.
  */
 class HeroImageController extends Controller
 {
+    private const SELECT_COLUMNS = ['id', 'path', 'background_path', 'type', 'config', 'sort_order', 'gradient'];
+
     public function index()
     {
-        return $this->success(
-            HeroImage::query()->orderBy('sort_order')->get(['id', 'path', 'sort_order', 'gradient'])
-        );
+        $items = HeroImage::query()->orderBy('sort_order')->get(self::SELECT_COLUMNS);
+
+        return $this->success($items->map(fn (HeroImage $item) => $this->present($item)));
     }
 
     public function store(StoreHeroImageRequest $request)
@@ -36,14 +41,188 @@ class HeroImageController extends Controller
         $path = FileStorage::storeFile($file, 'hero_images', 'img', 'public', 1600);
 
         $nextOrder = (int) (HeroImage::query()->max('sort_order') ?? 0) + 1;
+        $type = $request->string('type')->toString() ?: 'photo';
 
         $heroImage = HeroImage::create([
             'path' => $path,
+            'background_path' => $this->storeBackgroundImage($request),
+            'type' => $type,
+            'config' => $this->buildConfig($request, $type),
             'sort_order' => $nextOrder,
             'gradient' => $gradient,
         ]);
 
-        return $this->success($heroImage, 'تم رفع الصورة بنجاح', 201);
+        return $this->success($this->present($heroImage), 'تم الإضافة بنجاح', 201);
+    }
+
+    /**
+     * تعديل عنصر موجود — الصورتان (الباقة والخلفية) اختياريتان، كل وحدة تبقى
+     * كما هي إن لم يُرفَع ملف جديد لها تحديداً؛ النمط وبقية الإعدادات قابلة
+     * للتغيير الكامل دائماً.
+     */
+    public function update(UpdateHeroImageRequest $request, HeroImage $heroImage)
+    {
+        // التخويل يحدث أصلاً داخل UpdateHeroImageRequest::authorize()
+        $type = $request->string('type')->toString() ?: $heroImage->type;
+        $updates = [
+            'type' => $type,
+            'config' => $this->buildConfig($request, $type),
+        ];
+
+        if ($file = $request->file('image')) {
+            // الملف القديم يُحذَف فقط بعد نجاح تخزين الجديد — لا نترك العنصر بلا صورة لو فشل الرفع
+            $oldPath = $heroImage->path;
+            $updates['gradient'] = FileStorage::extractGradientColors($file->getRealPath());
+            $updates['path'] = FileStorage::storeFile($file, 'hero_images', 'img', 'public', 1600);
+            $heroImage->update($updates);
+            Storage::disk('public')->delete(Str::after($oldPath, '/storage/'));
+        } else {
+            $heroImage->update($updates);
+        }
+
+        if ($bgFile = $request->file('background_image')) {
+            $oldBackgroundPath = $heroImage->background_path;
+            $heroImage->update(['background_path' => FileStorage::storeFile($bgFile, 'hero_images', 'img', 'public', 1600)]);
+            if ($oldBackgroundPath) {
+                Storage::disk('public')->delete(Str::after($oldBackgroundPath, '/storage/'));
+            }
+        }
+
+        return $this->success($this->present($heroImage->fresh()), 'تم تحديث العنصر بنجاح');
+    }
+
+    private function storeBackgroundImage(Request $request): ?string
+    {
+        $bgFile = $request->file('background_image');
+
+        return $bgFile ? FileStorage::storeFile($bgFile, 'hero_images', 'img', 'public', 1600) : null;
+    }
+
+    /**
+     * يبني config حسب النمط — مشترك بين store()/update(). الشارة/العنوان/الوصف
+     * المخصَّصة متاحة لكل الأنماط (لا حملة العدّ التنازلي فقط) — كل نمط مُضاف
+     * من الداشبورد ممكن يستبدل نص الهيرو الافتراضي.
+     */
+    private function buildConfig(Request $request, string $type): array
+    {
+        $common = [
+            'badge_text' => $request->string('badge_text')->toString() ?: null,
+            'heading' => $request->string('heading')->toString() ?: null,
+            'subtitle' => $request->string('subtitle')->toString() ?: null,
+            // لون خلفية الوسم/الزر — متاحان لكل الأنماط، فاضي = اللون الافتراضي بالفرونت
+            'tag_color' => $request->string('tag_color')->toString() ?: null,
+            'button_color' => $request->string('button_color')->toString() ?: null,
+        ];
+
+        $specific = match ($type) {
+            'photo' => ['ctas' => $this->buildCtas($request)],
+            'package_offer' => [
+                'package_id' => $request->integer('package_id'),
+                // سعر قديم وهمي يُدخَل يدوياً لعرضه مشطوباً فوق سعر الباقة الحقيقي —
+                // لا علاقة له بسعر الباقة الفعلي بقاعدة البيانات
+                'old_price' => $request->filled('old_price') ? (float) $request->input('old_price') : null,
+            ],
+            'campaign_countdown' => [
+                'discount_percent' => $request->integer('discount_percent'),
+                'ends_at' => $request->string('ends_at')->toString(),
+                'cta_link' => $request->string('cta_link')->toString() ?: null,
+            ],
+            'subject_picker' => ['count' => $request->integer('subject_count', 4)],
+            default => [],
+        };
+
+        return array_merge($common, $specific);
+    }
+
+    /**
+     * يبني مصفوفة أزرار CTA (حتى اثنين) لنمط "صورة عادية" — كل عنصر فيه نص أو
+     * رابط يُحتفظ به؛ اللون اختياري، الفرونت يطبّق لوناً افتراضياً إن غاب.
+     */
+    private function buildCtas(Request $request): array
+    {
+        $ctas = [];
+
+        foreach ((array) $request->input('ctas', []) as $cta) {
+            $label = trim((string) ($cta['label'] ?? ''));
+            $link = trim((string) ($cta['link'] ?? ''));
+
+            if ($label === '' && $link === '') {
+                continue;
+            }
+
+            $ctas[] = [
+                'label' => $label ?: null,
+                'link' => $link ?: null,
+                'color' => $cta['color'] ?? null,
+            ];
+        }
+
+        return array_slice($ctas, 0, 2);
+    }
+
+    /**
+     * يحمّل بيانات الباقة الحقيقية الحالية (بدل تجميدها وقت الإنشاء) كي تبقى
+     * البطاقة محدَّثة تلقائياً لو الأدمن/المعلم غيّر سعر الباقة أو عدد جلساتها لاحقاً.
+     */
+    private function present(HeroImage $item): array
+    {
+        $data = [
+            'id' => $item->id,
+            'path' => $item->path,
+            'backgroundPath' => $item->background_path,
+            'type' => $item->type,
+            'sort_order' => $item->sort_order,
+            'gradient' => $item->gradient,
+            // نص مخصَّص اختياري — متاح لكل الأنماط، يستبدل شارة/عنوان/وصف الهيرو الافتراضي
+            'badgeText' => $item->config['badge_text'] ?? null,
+            'heading' => $item->config['heading'] ?? null,
+            'subtitle' => $item->config['subtitle'] ?? null,
+            'package' => null,
+            'campaign' => null,
+            'subjectCount' => null,
+            // أزرار CTA المخصَّصة — نمط "صورة عادية" فقط، حتى اثنين؛ فاضية = الأزرار الافتراضية
+            'ctas' => $item->config['ctas'] ?? [],
+            // لون خلفية الوسم/الزر — متاحان لكل الأنماط، فاضي = اللون الافتراضي بالفرونت
+            'tagColor' => $item->config['tag_color'] ?? null,
+            'buttonColor' => $item->config['button_color'] ?? null,
+            // سعر قديم وهمي (نمط "عرض خاص" فقط) — يُعرض مشطوباً فوق سعر الباقة الحقيقي
+            'oldPrice' => $item->config['old_price'] ?? null,
+        ];
+
+        $packageId = $item->config['package_id'] ?? null;
+
+        if ($item->type === 'package_offer' && $packageId) {
+            $package = Package::query()->with(['teacher.user:id,name', 'subject:id,name_ar'])->find($packageId);
+
+            if ($package) {
+                $data['package'] = [
+                    'id' => $package->id,
+                    'title' => $package->title,
+                    'subject' => $package->subject?->name_ar,
+                    'sessionsCount' => $package->sessions_count,
+                    'price' => (float) $package->student_price,
+                    'currency' => $package->currency,
+                    'discountPercent' => $package->discount_percent ? (float) $package->discount_percent : null,
+                    'validityDays' => $package->validity_days,
+                    'teacherName' => $package->teacher?->user?->name,
+                    'teacherSlug' => $package->teacher?->slug,
+                ];
+            }
+        }
+
+        if ($item->type === 'campaign_countdown') {
+            $data['campaign'] = [
+                'discountPercent' => $item->config['discount_percent'] ?? null,
+                'endsAt' => $item->config['ends_at'] ?? null,
+                'ctaLink' => $item->config['cta_link'] ?? null,
+            ];
+        }
+
+        if ($item->type === 'subject_picker') {
+            $data['subjectCount'] = $item->config['count'] ?? 4;
+        }
+
+        return $data;
     }
 
     public function destroy(Request $request, HeroImage $heroImage)
@@ -52,10 +231,13 @@ class HeroImageController extends Controller
             abort(403);
         }
 
-        // path مخزَّن كرابط عام كامل (نفس عائد FileStorage::storeFile) — لازم يُحوَّل
-        // لمسار نسبي قبل الحذف (نفس نمط AuthService::deleteAvatar، لا FileStorage::deleteFile
-        // التي تتوقع public_path خام فتفشل بصمت مع رابط كامل كهذا)
+        // path/background_path مخزّنان كرابط عام كامل (نفس عائد FileStorage::storeFile)
+        // — لازم يُحوَّلا لمسار نسبي قبل الحذف (نفس نمط AuthService::deleteAvatar، لا
+        // FileStorage::deleteFile التي تتوقع public_path خام فتفشل بصمت مع رابط كامل كهذا)
         Storage::disk('public')->delete(Str::after($heroImage->path, '/storage/'));
+        if ($heroImage->background_path) {
+            Storage::disk('public')->delete(Str::after($heroImage->background_path, '/storage/'));
+        }
         $heroImage->delete();
 
         return $this->success(null, 'تم حذف الصورة بنجاح');
@@ -80,8 +262,8 @@ class HeroImageController extends Controller
             $neighbor->update(['sort_order' => $a]);
         }
 
-        return $this->success(
-            HeroImage::query()->orderBy('sort_order')->get(['id', 'path', 'sort_order', 'gradient'])
-        );
+        $items = HeroImage::query()->orderBy('sort_order')->get(self::SELECT_COLUMNS);
+
+        return $this->success($items->map(fn (HeroImage $item) => $this->present($item)));
     }
 }
