@@ -288,12 +288,18 @@ class ClassSession extends Model
      * وبين ClassSessionPolicy::view أيضاً (نفس شرط "اشتراك قائم" بالضبط يحسم من
      * يملك حق مشاهدة/الانضمام لجلسة، لا فقط من يظهر في قائمة الجلسات).
      */
-    public static function constrainToLiveAttendee(Builder|HasMany $attendees): void
+    public static function constrainToLiveAttendee(Builder|HasMany $attendees, bool $excludeLapsedHolds = false): void
     {
         $attendees
             ->where(fn ($q) => $q
                 ->whereNull('booking_id')
-                ->orWhereHas('booking', fn ($b) => $b->whereNotIn('status', ['expired', 'cancelled']))
+                ->orWhereHas('booking', fn ($b) => $b->whereNotIn('status', ['expired', 'cancelled'])
+                    // فحص التعارض/الأوقات المشغولة: حجز غير مدفوع انقضت مهلته لم يعد يحجز موعده
+                    // ولو لم يحوّله المجدول إلى expired بعد (نفس شرط Booking::scopeOpen)
+                    ->when($excludeLapsedHolds, fn ($b) => $b->where(fn ($h) => $h
+                        ->where('status', '!=', 'pending_payment')
+                        ->orWhereNull('hold_expires_at')
+                        ->orWhere('hold_expires_at', '>', now()))))
             )
             ->where(fn ($q) => $q
                 ->whereNull('enrollment_id')

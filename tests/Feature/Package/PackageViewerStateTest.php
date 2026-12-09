@@ -23,7 +23,7 @@ class PackageViewerStateTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_pending_individual_request_appears_on_its_package_only(): void
+    public function test_pending_individual_booking_appears_on_its_package_only(): void
     {
         [$teacher] = $this->createVerifiedTeacher();
         $package = $this->createActiveIndividualPackage($teacher, teacherPrice: 100, margin: 60);
@@ -40,8 +40,9 @@ class PackageViewerStateTest extends TestCase
 
         $data = collect($this->as($token)->getJson("/api/teachers/{$teacher->id}/packages")->assertOk()->json('data'))->keyBy('id');
 
-        $this->assertSame('pending_teacher_confirmation', $data[$package->id]['my_booking']['status']);
-        $this->assertNotNull($data[$package->id]['my_booking']['requested_at']);
+        $this->assertSame('pending_payment', $data[$package->id]['my_booking']['status']);
+        $this->assertNotNull($data[$package->id]['my_booking']['hold_expires_at']);
+        $this->assertNull($data[$package->id]['my_booking']['requested_at']);
         $this->assertNull($data[$other->id]['my_booking']);
         $this->assertFalse($data[$package->id]['trial_used']);
     }

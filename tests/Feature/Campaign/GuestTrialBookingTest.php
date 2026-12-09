@@ -8,7 +8,7 @@ use App\Models\Package;
 use App\Models\Student;
 use App\Models\Teacher;
 use App\Models\User;
-use App\Notifications\BookingRequestReceived;
+use App\Notifications\IndividualBookingConfirmed;
 use App\Notifications\GuestTrialBookingStatus;
 use App\Notifications\GuestVerificationCode;
 use App\Services\AuthService;
@@ -18,12 +18,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\ValidationException;
+use Tests\Concerns\CreatesLegacyBookingRequests;
 use Tests\TestCase;
 
 /** حجز الباقة المجانية بلا حساب، وقيد "مرة لكل بريد مع كل معلم" المشترك مع الطلاب المسجّلين */
 class GuestTrialBookingTest extends TestCase
 {
-    use RefreshDatabase;
+    use CreatesLegacyBookingRequests, RefreshDatabase;
 
     public function test_email_normalizer_closes_alias_variants(): void
     {
@@ -41,7 +42,8 @@ class GuestTrialBookingTest extends TestCase
 
         $this->postJson("/api/packages/{$package->id}/guest-trial/bookings", $this->bookingPayload('Visitor@Example.com', $code, $day))
             ->assertStatus(201)
-            ->assertJsonPath('data.status', 'pending_teacher_confirmation');
+            // الحجز فوري والتجريبية مجانية — مؤكَّدة بلا موافقة المعلم
+            ->assertJsonPath('data.status', 'confirmed');
 
         $guest = User::where('email', 'Visitor@Example.com')->sole();
         $this->assertSame(User::ACCOUNT_GUEST, $guest->account_type);
@@ -51,7 +53,7 @@ class GuestTrialBookingTest extends TestCase
         $this->assertNotNull(GuestEmailVerification::sole()->used_at);
 
         Notification::assertSentTo($guest, GuestTrialBookingStatus::class);
-        Notification::assertSentTo(User::find($teacher->user_id), BookingRequestReceived::class);
+        Notification::assertSentTo(User::find($teacher->user_id), IndividualBookingConfirmed::class);
 
         // الرمز يُستهلك مرة واحدة
         $this->postJson("/api/packages/{$package->id}/guest-trial/bookings", $this->bookingPayload('Visitor@Example.com', $code, $day))
@@ -135,30 +137,30 @@ class GuestTrialBookingTest extends TestCase
         $service->requestIndividualBooking($sibling, $package, [['date' => $day->copy()->addWeek()->toDateString(), 'start_time' => '10:00']]);
     }
 
-    public function test_a_rejected_trial_request_does_not_consume_the_right(): void
+    /** طلب قديم بانتظار الموافقة (قبل الحجز الفوري) رفضه المعلم */
+    public function test_a_rejected_legacy_trial_request_does_not_consume_the_right(): void
     {
         [$teacher, $package, $day] = $this->trialSetup();
         $student = $this->student('member@example.com');
         $service = app(BookingService::class);
 
-        $first = $service->requestIndividualBooking($student, $package, [['date' => $day->toDateString(), 'start_time' => '10:00']]);
+        $first = $this->createLegacyBookingRequest($student, $package, [['date' => $day->toDateString(), 'start_time' => '10:00']]);
         $service->rejectIndividualRequest($first, User::find($teacher->user_id), 'وقت غير مناسب');
 
         $second = $service->requestIndividualBooking($student, $package, [['date' => $day->toDateString(), 'start_time' => '12:00']]);
 
-        $this->assertSame('pending_teacher_confirmation', $second->status);
+        $this->assertSame('confirmed', $second->status);
     }
 
     /** capacity=1 للفردية لكل جلسة لا للباقة — كان ثاني تأكيد يكسر chk_packages_enrolled */
-    public function test_a_second_student_can_be_approved_on_the_same_individual_package(): void
+    public function test_a_second_student_can_book_the_same_individual_package(): void
     {
-        [$teacher, $package, $day] = $this->trialSetup();
-        $teacherUser = User::find($teacher->user_id);
+        [, $package, $day] = $this->trialSetup();
         $service = app(BookingService::class);
 
         foreach (['first@example.com' => '10:00', 'second@example.com' => '12:00'] as $email => $time) {
-            $request = $service->requestIndividualBooking($this->student($email), $package, [['date' => $day->toDateString(), 'start_time' => $time]]);
-            $this->assertSame('confirmed', $service->approveIndividualRequest($request, $teacherUser)->status);
+            $booking = $service->requestIndividualBooking($this->student($email), $package, [['date' => $day->toDateString(), 'start_time' => $time]]);
+            $this->assertSame('confirmed', $booking->status);
         }
 
         $this->assertSame(1, $package->fresh()->enrolled_count);

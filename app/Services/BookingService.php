@@ -12,13 +12,15 @@ use App\Models\SessionAttendee;
 use App\Models\Student;
 use App\Models\Teacher;
 use App\Models\User;
-use App\Notifications\BookingRequestReceived;
+use App\Notifications\BookingExtensionPaymentRequested;
 use App\Notifications\GuestTrialBookingStatus;
+use App\Notifications\IndividualBookingConfirmed;
 use App\Support\EmailNormalizer;
 use App\Traits\LogsAuditEvents;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -28,26 +30,38 @@ class BookingService
 
     private const EXPIRED_PENDING_TEACHER_CONFIRMATION_REASON = 'انتهى وقت الجلسة المقترحة دون موافقة المعلم.';
 
+    /** أقصى عدد جلسات في طلب تمديد واحد */
+    public const MAX_EXTENSION_SESSIONS = 20;
+
+    /** حالات الحجز الأصلي التي يُقبل تمديدها — مدفوع، قائماً كان أو مكتملاً */
+    private const EXTENDABLE_STATUSES = ['confirmed', 'active', 'completed'];
+
     public function __construct(
         private readonly SettingsService $settings,
         private readonly ScheduleConflictService $conflicts,
         private readonly CouponService $coupons,
         private readonly NotificationService $notifications,
         private readonly ConversationService $conversations,
+        private readonly PackageAvailabilityService $availability,
     ) {}
 
     /**
-     * فردي (خاص بمعلم مدرسي/جامعي): المعلم يحدد فقط الأيام المتاحة لهذه الباقة —
-     * بلا وقت. الطالب يختار تاريخاً ووقتاً مستقلَّين لكل جلسة من جلسات الباقة
-     * (وليس تاريخاً واحداً يتكرر أسبوعياً على الكل تلقائياً) — $slots مصفوفة
-     * بعدد يساوي sessions_count بالضبط، كل عنصر ['date' => 'Y-m-d', 'start_time' => 'H:i'].
-     * لا جلسات ولا دفع بعد؛ الحجز يبقى pending_teacher_confirmation حتى يوافق
-     * المعلم صراحةً (approveIndividualRequest) أو يرفضه (rejectIndividualRequest).
+     * حجز فردي فوري — بلا موافقة المعلم. الطالب يختار موعداً مستقلاً لكل جلسة ($slots بعدد
+     * sessions_count بالضبط، كل عنصر ['date' => 'Y-m-d', 'start_time' => 'H:i'] بمنطقته)
+     * من الأوقات المتاحة، فتُنشأ الجلسات وينتقل الحجز للدفع (pending_payment) في نفس الطلب
+     * والموعد محجوز له طوال مهلة الدفع. الباقة المجانية تُؤكَّد فوراً.
      *
-     * باقة الحملة استثناء: بلا موافقة معلم — المواعيد يجب أن تقع ضمن النوافذ التي حددها
-     * الأدمن، وتُنشأ الجلسات فوراً وينتقل الحجز للدفع (pending_payment) في نفس الطلب.
+     * الأوقات المسموحة حسب نوع الباقة:
+     * - حملة: النوافذ التي حددها الأدمن.
+     * - بأوقات (نطاق/ساعات محددة): أوقات الباقة نفسها (PackageAvailabilityService).
+     * - أيام فقط (القديمة): أيام الباقة + ساعات توفّر المعلم العامة.
+     *
+     * طلبات pending_teacher_confirmation القديمة (قبل الحجز الفوري) تبقى تمر عبر
+     * approveIndividualRequest/rejectIndividualRequest حتى تنتهي.
+     *
+     * $timezone: المنطقة التي اختيرت بها المواعيد صراحةً — بلاها منطقة ملف الطالب.
      */
-    public function requestIndividualBooking(Student $student, Package $package, array $slots, ?string $couponCode = null): Booking
+    public function requestIndividualBooking(Student $student, Package $package, array $slots, ?string $couponCode = null, ?string $timezone = null): Booking
     {
         $this->assertPackageBookable($package);
 
@@ -61,94 +75,339 @@ class BookingService
 
         $this->assertSlotsCountMatchesPackage($package, $slots);
 
-        // باقة الحملة: نوافذها بساعات ومنطقة الباقة — تُفحص على اللحظة الفعلية أدناه لا تاريخ الطالب الخام
-        if (! $package->isCampaign()) {
+        $hasTimedWindows = ! $package->isCampaign() && $this->availability->hasTimedWindows($package);
+
+        // الباقة القديمة (أيام فقط): يوم الطالب المحلي ضمن أيام الباقة. الحملة والباقة بأوقات
+        // تُفحصان على اللحظة الفعلية بمنطقة الباقة أدناه
+        if (! $package->isCampaign() && ! $hasTimedWindows) {
             foreach ($slots as $slot) {
                 $this->assertDateMatchesPackageDays($package, Carbon::parse($slot['date']));
             }
         }
 
         $this->assertNoOpenBookingForPackage($student, $package);
+        $this->assertPendingPaymentsLimit($student);
 
-        $timezone = $this->studentTimezone($student);
+        $timezone = $timezone && in_array($timezone, timezone_identifiers_list(), true) ? $timezone : $this->studentTimezone($student);
         $durationMinutes = $this->defaultSessionDurationMinutes();
 
-        // فحص مبكّر استشاري بأفضل تقدير متاح الآن (منطقة الطالب الحالية) —
-        // يمنع تقديم طلب تعارض واضح مسبقاً بدل تركه لخيبة أمل عند رفض المعلم
-        // له لاحقاً. الفحص الحاسم والملزم فعلياً يحدث عند الموافقة الفعلية
-        // (approveIndividualRequest) لأن الجلسات الحقيقية لا تُنشأ إلا حينها.
         $anchors = $this->slotsToAnchors($slots, $timezone);
         $this->assertSlotsNotInPast($anchors);
         $this->assertSlotsDontOverlapEachOther($anchors, $durationMinutes);
+        $this->availability->assertWithinBookingWindow($anchors);
 
         if ($package->isCampaign()) {
             $this->assertSlotsWithinCampaignWindows($package, $anchors, $durationMinutes);
+        } elseif ($hasTimedWindows) {
+            $this->availability->assertSlotsFitTimedWindows($package, $anchors, $durationMinutes);
         } else {
             $this->assertSlotsWithinTeacherAvailabilityHours($package, $anchors, $durationMinutes);
         }
 
+        $this->availability->assertNotInBlackout($package, $anchors, $durationMinutes);
+
+        // فحص مبكّر قبل فتح المعاملة — الملزم يتكرر داخل scheduleIndividualSessions بعد القفل
         $this->conflicts->assertNoConflict($student, $package->teacher_id, $anchors, $durationMinutes);
 
-        // معاملة لازمة الآن حتى بلا دفع بعد: حجز الكوبون (lockForUpdate + increment)
-        // يجب أن يُلغى تلقائياً (rollback) لو فشل أي فحص لاحق قبل إنشاء الحجز نفسه.
-        $booking = DB::transaction(function () use ($student, $package, $slots, $timezone, $couponCode, $anchors) {
+        // معاملة واحدة: حجز الكوبون والسجل والجلسات والدفع المعلَّق — أي فشل يُلغي الكل
+        return DB::transaction(function () use ($student, $package, $slots, $timezone, $couponCode, $anchors) {
             $this->assertOneTimeRightsAvailable($student, $package);
 
             $booking = $this->createBookingRecord($student, $package, array_merge([
-                // باقة الحملة بلا موافقة المعلم: الموعد يُثبَّت فوراً وينتقل الحجز للدفع
-                'status' => $package->isCampaign() ? 'pending_payment' : 'pending_teacher_confirmation',
                 // العمودان القديمان يبقيان مملوءين بأول جلسة فقط (توافقاً مع أي كود
                 // لم يُحدَّث بعد) — requested_slots هو مصدر الحقيقة الكامل والوحيد.
                 'requested_date' => $slots[0]['date'],
                 'requested_start_time' => $slots[0]['start_time'],
                 'requested_slots' => $slots,
-                // تُحفَظ الآن كي نستطيع لاحقاً (عند موافقة المعلم) تحويل هذا الوقت الخام
-                // بدقة إلى UTC حسب منطقة الطالب الفعلية وقت الطلب، لا افتراض UTC ساذج.
                 'requested_timezone' => $timezone,
                 'hold_expires_at' => null,
             ], $this->resolveCouponOverrides($couponCode, $package)));
 
-            if (! $package->isCampaign()) {
-                return $booking;
-            }
-
-            // قفل صف المعلم: طلبا حملة متزامنان على نفس الموعد يمرّان بالتتابع، فيرى
-            // الثاني جلسات الأول في فحص التعارض الملزم داخل scheduleIndividualSessions
+            // قفل صف المعلم: حجزان متزامنان على نفس الموعد يمرّان بالتتابع، فيرى الثاني
+            // جلسات الأول في فحص التعارض الملزم داخل scheduleIndividualSessions
             Teacher::whereKey($package->teacher_id)->lockForUpdate()->first();
 
             $this->scheduleIndividualSessions($booking, $anchors);
 
-            $this->audit('booking.campaign_booked', $booking, [], [], null, $student->user_id);
+            $this->audit($package->isCampaign() ? 'booking.campaign_booked' : 'booking.instant_booked', $booking, [], [], null, $student->user_id);
+
+            return $booking->fresh(['sessions']);
+        });
+    }
+
+    /**
+     * كل حجز غير مدفوع يحجز مواعيد المعلم طوال مهلة الدفع — حدّ لعددها كي لا يعطّل طالب
+     * واحد جداول المعلمين بحجوزات لا يدفعها.
+     */
+    private function assertPendingPaymentsLimit(Student $student): void
+    {
+        $limit = max(1, (int) $this->settings->get('max_pending_payment_bookings', 3));
+
+        $pending = Booking::where('student_id', $student->id)
+            ->where('status', 'pending_payment')
+            ->where('hold_expires_at', '>', now())
+            ->count();
+
+        if ($pending >= $limit) {
+            throw ValidationException::withMessages([
+                'package' => ['لديك حجوزات بانتظار الدفع — أكمل دفعها أو انتظر انتهاء مهلتها قبل حجز جديد'],
+            ]);
+        }
+    }
+
+    /**
+     * الطالب يمدّد اشتراكه الفردي المدفوع بجلسات إضافية — حجز جديد مربوط بالأصلي (parent_booking_id)
+     * بسعر الجلسة الذي دفعه فعلاً فيه (بعد الكوبون إن وُجد)، فحصة المعلم للجلسة لا تتغير ولا
+     * يحتاج احتساب المستحقات أي تعديل. فوري كالحجز الفردي (requestIndividualBooking): بلا موافقة
+     * المعلم — تُنشأ الجلسات وينتقل للدفع في نفس الطلب، والمعلم يُبلَّغ عند تأكيد الدفع.
+     *
+     * @param  array<int, array{date: string, start_time: string}>  $slots
+     */
+    public function requestExtension(Booking $parent, Student $student, array $slots): Booking
+    {
+        $parent->loadMissing('package');
+        $package = $parent->package;
+
+        $this->assertExtendable($parent, $student);
+        $this->assertPackageExtendable($package);
+        $this->assertExtensionSlotsCount($slots);
+        $this->assertPendingPaymentsLimit($student);
+
+        // نفس قواعد مواعيد الحجز الفردي (requestIndividualBooking): أوقات الباقة إن كانت بأوقات،
+        // وإلا أيامها + ساعات توفّر المعلم — ثم مهلة التحضير والمدى وإجازات المعلم
+        $hasTimedWindows = $this->availability->hasTimedWindows($package);
+
+        if (! $hasTimedWindows) {
+            foreach ($slots as $slot) {
+                $this->assertDateMatchesPackageDays($package, Carbon::parse($slot['date']));
+            }
+        }
+
+        $timezone = $this->studentTimezone($student);
+        $durationMinutes = $this->defaultSessionDurationMinutes();
+
+        // فحص مبكّر قبل فتح المعاملة — الملزم يتكرر داخل scheduleIndividualSessions بعد القفل
+        $anchors = $this->slotsToAnchors($slots, $timezone);
+        $this->assertSlotsNotInPast($anchors);
+        $this->assertSlotsDontOverlapEachOther($anchors, $durationMinutes);
+        $this->availability->assertWithinBookingWindow($anchors);
+
+        if ($hasTimedWindows) {
+            $this->availability->assertSlotsFitTimedWindows($package, $anchors, $durationMinutes);
+        } else {
+            $this->assertSlotsWithinTeacherAvailabilityHours($package, $anchors, $durationMinutes);
+        }
+
+        $this->availability->assertNotInBlackout($package, $anchors, $durationMinutes);
+        $this->conflicts->assertNoConflict($student, $package->teacher_id, $anchors, $durationMinutes);
+
+        return DB::transaction(function () use ($parent, $package, $student, $slots, $timezone, $anchors) {
+            $booking = $this->createExtensionRecord($parent, $slots, $timezone);
+
+            // قفل صف المعلم: حجزان متزامنان على نفس الموعد يمرّان بالتتابع (نفس requestIndividualBooking)
+            Teacher::whereKey($package->teacher_id)->lockForUpdate()->first();
+
+            $this->scheduleIndividualSessions($booking, $anchors);
+
+            $this->audit('booking.extension_booked', $booking, [], [
+                'parent_booking_id' => $parent->id,
+                'sessions' => count($slots),
+            ], null, $student->user_id);
+
+            return $booking->fresh(['sessions']);
+        });
+    }
+
+    /**
+     * المعلم (أو الأدمن) يمدّد اشتراك طالبه بمواعيد يحددها هو — بلا موافقة وسيطة (هو صاحب القرار):
+     * تُنشأ الجلسات فوراً وينتقل التمديد للدفع (pending_payment بمهلة booking_payment_hold_minutes)،
+     * ويُبلَّغ الطالب بطلب الدفع. نفس السعر والأهلية كطلب الطالب (assertExtendable). المواعيد
+     * بتوقيت حساب من أنشأها، ولا تُقيَّد بأيام الباقة وساعات التوفّر — المعلم يقرر وقته بنفسه.
+     *
+     * @param  array<int, array{date: string, start_time: string}>  $slots
+     */
+    public function createExtensionByTeacher(Booking $parent, User $creator, array $slots): Booking
+    {
+        $parent->loadMissing(['package', 'student']);
+
+        $this->assertExtendable($parent);
+        $this->assertPackageExtendable($parent->package);
+        $this->assertExtensionSlotsCount($slots);
+
+        $timezone = $creator->timezone ?? 'UTC';
+        $durationMinutes = $this->defaultSessionDurationMinutes();
+
+        $anchors = $this->slotsToAnchors($slots, $timezone);
+        $this->assertSlotsNotInPast($anchors);
+        $this->assertSlotsDontOverlapEachOther($anchors, $durationMinutes);
+
+        $booking = DB::transaction(function () use ($parent, $creator, $slots, $timezone, $anchors) {
+            $booking = $this->createExtensionRecord($parent, $slots, $timezone);
+
+            // نفس مسار موافقة المعلم على الطلب: فحص التعارض الملزم + الجلسات + الدفع المعلَّق
+            $this->scheduleIndividualSessions($booking, $anchors);
+
+            $this->audit('booking.extension_created_by_teacher', $booking, [], [
+                'parent_booking_id' => $parent->id,
+                'sessions' => count($slots),
+            ], null, $creator->id);
 
             return $booking->fresh(['sessions']);
         });
 
-        if ($booking->status === 'pending_teacher_confirmation') {
-            $this->notifyTeacherOfRequest($booking, $package, $anchors->first());
-        }
+        $this->notifyStudentOfExtensionPayment($booking);
 
         return $booking;
     }
 
-    /**
-     * المعلم لا يعلم بطلب الحجز إلا من لوحته — والطلب يبطل بحلول أول موعد مطلوب دون موافقة
-     * (expirePendingTeacherConfirmationIfNeeded)، فيُبلَّغ فور تقديمه.
-     */
-    private function notifyTeacherOfRequest(Booking $booking, Package $package, Carbon $firstSlotAt): void
+    private function assertExtensionSlotsCount(array $slots): void
     {
-        $teacherUser = $package->loadMissing('teacher.user')->teacher?->user;
+        if (count($slots) < 1 || count($slots) > self::MAX_EXTENSION_SESSIONS) {
+            throw ValidationException::withMessages([
+                'slots' => ['يمكن طلب من جلسة واحدة إلى '.self::MAX_EXTENSION_SESSIONS.' جلسة في التمديد الواحد.'],
+            ]);
+        }
+    }
 
-        if (! $teacherUser) {
+    /**
+     * سجل التمديد بسعر الجلسة المدفوع فعلاً في الأصلي — يُستدعى داخل معاملة. القفل على الأصلي:
+     * تمديدان متزامنان (من الطالب أو المعلم) لا يُنشآن معاً (assertNoPendingExtension).
+     *
+     * @param  array<int, array{date: string, start_time: string}>  $slots
+     */
+    private function createExtensionRecord(Booking $parent, array $slots, string $timezone): Booking
+    {
+        $locked = Booking::whereKey($parent->id)->lockForUpdate()->firstOrFail();
+        $this->assertNoPendingExtension($locked);
+
+        $sessionsCount = count($slots);
+        $forSessions = fn ($amount) => round(((float) $amount) / $locked->sessions_total * $sessionsCount, 2);
+        $amountPaid = $forSessions($locked->amount_paid);
+        $teacherAmount = $forSessions($locked->teacher_amount);
+
+        return Booking::create([
+            'reference' => 'BK-'.strtoupper(Str::random(10)),
+            'parent_booking_id' => $locked->id,
+            'student_id' => $locked->student_id,
+            'teacher_id' => $locked->teacher_id,
+            'package_id' => $locked->package_id,
+            // سعر الجلسة المدفوع فعلاً في الأصلي (الكوبون محسوب فيه) — لا كوبون جديد على التمديد
+            'amount_paid' => $amountPaid,
+            'teacher_amount' => $teacherAmount,
+            // الباقي للمنصة كي يبقى chk_bookings_amounts صحيحاً بعد التقريب
+            'platform_amount' => round($amountPaid - $teacherAmount, 2),
+            'margin_percent_snapshot' => $locked->margin_percent_snapshot,
+            'currency' => $locked->currency,
+            'excluded_from_payouts' => $locked->excluded_from_payouts,
+            'sessions_total' => $sessionsCount,
+            'sessions_used' => 0,
+            'sessions_remaining' => $sessionsCount,
+            'status' => 'pending_teacher_confirmation',
+            'requested_date' => $slots[0]['date'],
+            'requested_start_time' => $slots[0]['start_time'],
+            'requested_slots' => $slots,
+            'requested_timezone' => $timezone,
+            'hold_expires_at' => null,
+        ]);
+    }
+
+    /** الطالب لا يعلم بتمديد أنشأه معلمه إلا من لوحته — والمواعيد محجوزة له طوال مهلة الدفع فقط */
+    private function notifyStudentOfExtensionPayment(Booking $booking): void
+    {
+        $studentUser = $booking->loadMissing(['student.user', 'teacher.user', 'package'])->student?->user;
+
+        if (! $studentUser || $booking->status !== 'pending_payment') {
             return;
         }
 
-        $this->notifications->send($teacherUser, new BookingRequestReceived(
+        $this->notifications->send($studentUser, new BookingExtensionPaymentRequested(
             $booking->id,
-            $booking->loadMissing('student.user')->student?->user?->name ?? '',
-            $package->title,
-            $package->sessions_count,
-            $firstSlotAt,
-        ), 'booking.request_received');
+            $booking->teacher?->user?->name ?? '',
+            $booking->package?->title ?? '',
+            $booking->sessions_total,
+            (float) $booking->amount_paid,
+            $booking->currency,
+            $booking->hold_expires_at,
+        ), 'booking.extension_payment_requested');
+    }
+
+    /**
+     * التمديد على الاشتراك الأصلي فقط، لباقة فردية عادية مدفوعة: الحملة (المعلم براتب ثابت عنها)
+     * والمجانية لا تُمدَّد، وما دُفع بلا مبلغ (كوبون 100%) لا سعر جلسة له.
+     */
+    private function assertExtendable(Booking $parent, ?Student $student = null): void
+    {
+        $package = $parent->package;
+
+        $error = match (true) {
+            $student !== null && $parent->student_id !== $student->id => 'هذا الاشتراك ليس لك',
+            $parent->isExtension() => 'التمديد يكون على الاشتراك الأصلي لا على تمديد سابق',
+            ! $package?->isIndividual() => 'التمديد متاح للباقات الفردية فقط',
+            $package->isCampaign() || $package->is_trial || $parent->excluded_from_payouts => 'لا يمكن تمديد هذه الباقة',
+            ! in_array($parent->status, self::EXTENDABLE_STATUSES, true) => 'يمكن تمديد الاشتراك المدفوع فقط',
+            $parent->sessions_total < 1 || (float) $parent->amount_paid <= 0 => 'لا يمكن تمديد اشتراك لم يُدفع له مبلغ',
+            ($deadline = $this->extensionDeadline($parent)) !== null && $deadline->isPast() => 'انتهت مهلة تمديد هذا الاشتراك — يمكنك الاشتراك في الباقة من جديد',
+            default => null,
+        };
+
+        if ($error !== null) {
+            throw ValidationException::withMessages(['booking' => [$error]]);
+        }
+    }
+
+    /**
+     * آخر لحظة يُقبل فيها تمديد الاشتراك: نهاية آخر جلسة غير ملغاة في السلسلة (الأصلي وتمديداته
+     * المدفوعة) + booking_extension_window_days. null = بلا جلسات بعد (لا مهلة تُحسب).
+     */
+    public function extensionDeadline(Booking $booking): ?Carbon
+    {
+        $rootId = $booking->parent_booking_id ?? $booking->id;
+
+        $lastEnd = ClassSession::query()
+            ->where('status', '!=', 'cancelled')
+            ->whereHas('attendees', fn ($a) => $a->whereHas('booking', fn ($b) => $b
+                ->whereIn('status', self::EXTENDABLE_STATUSES)
+                ->where(fn ($chain) => $chain->whereKey($rootId)->orWhere('parent_booking_id', $rootId))))
+            ->selectRaw('MAX(DATE_ADD(scheduled_at, INTERVAL duration_min MINUTE)) as last_end')
+            ->value('last_end');
+
+        if ($lastEnd === null) {
+            return null;
+        }
+
+        return Carbon::parse($lastEnd)->addDays((int) $this->settings->get('booking_extension_window_days', 30));
+    }
+
+    /**
+     * تعطيل الباقة يمنع الاشتراكات الجديدة فقط — المشترك يكمل مع معلمه. المؤرشفة أو المحذوفة
+     * (علاقة package فارغة بعد الحذف الناعم) لا تُمدَّد.
+     */
+    private function assertPackageExtendable(?Package $package): void
+    {
+        if (! $package || $package->status === 'archived') {
+            throw ValidationException::withMessages([
+                'package' => ['هذه الباقة لم تعد متاحة للتمديد'],
+            ]);
+        }
+    }
+
+    /** طلب تمديد واحد معلَّق في كل مرة — بانتظار المعلم، أو بانتظار دفع لم تنقضِ مهلته */
+    private function assertNoPendingExtension(Booking $parent): void
+    {
+        $pending = $parent->extensions()
+            ->where(fn ($q) => $q->where('status', 'pending_teacher_confirmation')
+                ->orWhere(fn ($p) => $p->where('status', 'pending_payment')
+                    ->where(fn ($h) => $h->whereNull('hold_expires_at')->orWhere('hold_expires_at', '>', now()))))
+            ->get();
+
+        // الطلب الذي مضى أقرب موعد فيه دون رد باطل فعلاً — يُبطَل هنا ولا يمنع طلباً جديداً
+        $stillPending = $pending->reject(fn (Booking $extension) => $this->expirePendingTeacherConfirmationIfNeeded($extension));
+
+        if ($stillPending->isNotEmpty()) {
+            throw ValidationException::withMessages([
+                'booking' => ['لديك طلب تمديد معلَّق لهذا الاشتراك — أكمله أو انتظر رد المعلم أولاً'],
+            ]);
+        }
     }
 
     /**
@@ -172,7 +431,12 @@ class BookingService
             ]);
         }
 
-        $this->assertPackageBookable($booking->package);
+        // التمديد لاشتراك قائم: تعطيل الباقة لا يمنعه (assertPackageExtendable)
+        if ($booking->isExtension()) {
+            $this->assertPackageExtendable($booking->package);
+        } else {
+            $this->assertPackageBookable($booking->package);
+        }
 
         $approved = DB::transaction(function () use ($booking, $teacher) {
             // requested_slots أُدخِلت كوقت حائط محلي لدى الطالب — slotsToAnchors
@@ -192,8 +456,8 @@ class BookingService
     }
 
     /**
-     * تُنشئ جلسات الحجز الفردي من مواعيده وتنقله للدفع — بعد موافقة المعلم، أو فوراً لباقة
-     * الحملة (لا موافقة فيها). يُستدعى داخل معاملة.
+     * تُنشئ جلسات الحجز الفردي من مواعيده وتنقله للدفع — فوراً عند الحجز، أو عند موافقة المعلم
+     * على طلب قديم (pending_teacher_confirmation). يُستدعى داخل معاملة.
      */
     private function scheduleIndividualSessions(Booking $booking, Collection $anchors): void
     {
@@ -212,7 +476,7 @@ class BookingService
         }
 
         // باقة فردية مجانية (student_price = 0): لا شيء يُدفع، وStripe يرفض جلسة دفع بمبلغ
-        // صفر — فموافقة المعلم تؤكّد الحجز مباشرة عبر confirmBooking (نفس ما يفعله webhook
+        // صفر — فالحجز يُؤكَّد مباشرة عبر confirmBooking (نفس ما يفعله webhook
         // الدفع: confirmed + غرف BBB) بلا Payment معلَّق ولا مهلة دفع.
         $isFree = (float) $booking->package->student_price <= 0;
 
@@ -351,6 +615,11 @@ class BookingService
 
             if ($booking->coupon_id !== null) {
                 throw ValidationException::withMessages(['coupon_code' => ['تم تطبيق كوبون على هذا الحجز مسبقاً.']]);
+            }
+
+            // سعر التمديد = سعر الجلسة المدفوع في الأصلي (خصمه محسوب فيه) — والكوبون يُعيد التسعير من سعر الباقة كاملاً
+            if ($booking->isExtension()) {
+                throw ValidationException::withMessages(['coupon_code' => ['لا يمكن تطبيق كود خصم على تمديد الاشتراك.']]);
             }
 
             $payment = $booking->payments()->where('status', 'pending')->latest()->firstOrFail();
@@ -765,6 +1034,10 @@ class BookingService
             return $booking;
         }
 
+        if ($this->slotsTakenAfterHoldExpired($booking)) {
+            return $booking;
+        }
+
         $booking->update([
             'status' => 'confirmed',
             'confirmed_at' => now(),
@@ -772,7 +1045,11 @@ class BookingService
         ]);
 
         $booking->loadMissing(['package', 'sessions', 'attendedSessions']);
-        $this->incrementEnrolledCount($booking->package);
+
+        // التمديد ليس مشتركاً جديداً في الباقة
+        if (! $booking->isExtension()) {
+            $this->incrementEnrolledCount($booking->package);
+        }
 
         // sessions وحدها (class_sessions.booking_id) تخص فقط حجز أول طالب انضمّ
         // للباقة الجماعية — حجز أي طالب لاحق لا "يملك" جلساتها، فكان دفعه لا يُنشئ
@@ -786,7 +1063,67 @@ class BookingService
 
         $this->conversations->openForBooking($booking);
 
+        $this->notifyTeacherOfConfirmedBooking($booking);
+
         return $booking;
+    }
+
+    /**
+     * دفعٌ وصل بعد انقضاء مهلة الحجز وقبل أن يحوّله المجدول إلى expired: مواعيده لم تعد
+     * محجوزة له (constrainToLiveAttendee يتجاهلها)، فربما حجزها غيره. إن تعارضت يُبطَل
+     * الحجز ويُترك المال للإدارة كأي دفع متأخر (PaymentService)، وإلا يُؤكَّد كالمعتاد.
+     */
+    private function slotsTakenAfterHoldExpired(Booking $booking): bool
+    {
+        $booking->loadMissing(['package', 'student', 'sessions']);
+
+        if (! $booking->hold_expires_at?->isPast() || ! $booking->package?->isIndividual() || $booking->sessions->isEmpty()) {
+            return false;
+        }
+
+        try {
+            $this->conflicts->assertNoConflict(
+                $booking->student,
+                $booking->teacher_id,
+                $booking->sessions->pluck('scheduled_at'),
+                $this->defaultSessionDurationMinutes(),
+                $booking->sessions->pluck('id')->all(),
+            );
+
+            return false;
+        } catch (ValidationException) {
+            $booking->update(['status' => 'expired', 'cancelled_at' => now()]);
+            $this->coupons->release($booking->coupon_id);
+
+            Log::error('Paid booking expired: its slots were taken after the payment hold lapsed', ['booking_id' => $booking->id]);
+
+            return true;
+        }
+    }
+
+    /** المعلم لا يوافق على الحجز الفردي بعد الآن — يُبلَّغ به فور تأكيده (دفع أو باقة مجانية) */
+    private function notifyTeacherOfConfirmedBooking(Booking $booking): void
+    {
+        if ($booking->is_manual || ! $booking->package?->isIndividual()) {
+            return;
+        }
+
+        $teacherUser = $booking->loadMissing('teacher.user')->teacher?->user;
+
+        if (! $teacherUser) {
+            return;
+        }
+
+        $firstSession = $booking->sessions->sortBy('scheduled_at')->first();
+
+        $this->notifications->send($teacherUser, new IndividualBookingConfirmed(
+            $booking->id,
+            $booking->loadMissing('student.user')->student?->user?->name ?? '',
+            $booking->package->title,
+            $booking->sessions_total,
+            $firstSession?->scheduled_at,
+            $booking->isExtension(),
+        ), $booking->isExtension() ? 'booking.extension_confirmed_for_teacher' : 'booking.confirmed_for_teacher');
     }
 
     private function assertPackageBookable(Package $package): void
@@ -941,9 +1278,11 @@ class BookingService
         $query()->where('status', 'pending_teacher_confirmation')->get()
             ->each(fn (Booking $booking) => $this->expirePendingTeacherConfirmationIfNeeded($booking));
 
+        // الأصلي أولاً — تمديده المعلَّق (بانتظار المعلم/الدفع) لا يحل محله في حالة البطاقة
         return $query()
+            ->orderByRaw('parent_booking_id IS NULL DESC')
             ->orderByDesc('id')
-            ->get(['id', 'package_id', 'status', 'hold_expires_at', 'requested_date', 'requested_start_time', 'requested_slots', 'requested_timezone', 'sessions_remaining'])
+            ->get(['id', 'package_id', 'parent_booking_id', 'status', 'hold_expires_at', 'requested_date', 'requested_start_time', 'requested_slots', 'requested_timezone', 'sessions_remaining'])
             ->unique('package_id')
             ->keyBy('package_id');
     }
@@ -1119,16 +1458,37 @@ class BookingService
     private function sessionsFromSlots(Package $package, Booking $ownerBooking, Collection $anchors): Collection
     {
         $durationMinutes = $this->defaultSessionDurationMinutes();
+        $firstSequence = $this->nextSequenceNo($ownerBooking);
 
-        return $anchors->values()->map(function (Carbon $anchor, int $i) use ($ownerBooking, $package, $durationMinutes) {
+        return $anchors->values()->map(function (Carbon $anchor, int $i) use ($ownerBooking, $package, $durationMinutes, $firstSequence) {
             return $ownerBooking->sessions()->create([
                 'teacher_id' => $package->teacher_id,
-                'sequence_no' => $i + 1,
+                'sequence_no' => $firstSequence + $i,
                 'scheduled_at' => $anchor,
                 'duration_min' => $durationMinutes,
                 'status' => 'scheduled',
             ]);
         });
+    }
+
+    /**
+     * جلسات التمديد تكمل ترقيم الاشتراك (الأصلي وتمديداته السابقة): باقة من 4 → التمديد يبدأ بالجلسة 5.
+     */
+    private function nextSequenceNo(Booking $booking): int
+    {
+        if (! $booking->isExtension()) {
+            return 1;
+        }
+
+        $chainIds = Booking::query()
+            ->where(fn ($q) => $q->whereKey($booking->parent_booking_id)
+                ->orWhere('parent_booking_id', $booking->parent_booking_id))
+            ->whereKeyNot($booking->id)
+            // تمديد سابق انتهت مهلة دفعه تبقى جلساته في الجدول — لا تُحسب في الترقيم
+            ->whereIn('status', self::EXTENDABLE_STATUSES)
+            ->pluck('id');
+
+        return (int) ClassSession::whereIn('booking_id', $chainIds)->max('sequence_no') + 1;
     }
 
     /**

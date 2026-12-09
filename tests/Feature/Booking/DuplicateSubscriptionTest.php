@@ -138,10 +138,8 @@ class DuplicateSubscriptionTest extends TestCase
 
     public function test_student_can_rebook_the_same_package_after_the_previous_booking_was_cancelled(): void
     {
-        // طلب حجز فردي عمداً (لا حجز يدوي/انضمام جماعي) — لا يُنشئ أي جلسة قبل
-        // موافقة المعلم، فيبقى الاختبار معزولاً تماماً لفحص "التكرار" وحده، دون
-        // تدخل فحص تعارض المواعيد أو قفل النصاب (كلاهما يتفعّلان فقط بعد إنشاء
-        // جلسات فعلية، وهو أمر منفصل تماماً عن هذا الفحص).
+        // حجز فردي فوري — جلسات الحجز الملغى تبقى scheduled لكنها لا تحجز موعدها بعد
+        // الإلغاء، فنفس الموعد يُحجز ثانيةً ويبقى الاختبار لفحص "التكرار" وحده.
         [$teacher] = $this->createVerifiedTeacher();
         $package = $this->createActiveIndividualPackage($teacher, teacherPrice: 100, margin: 60);
         $student = $this->createStudent();
@@ -156,7 +154,7 @@ class DuplicateSubscriptionTest extends TestCase
         // بعد إلغاء الاشتراك السابق، يجب السماح بالاشتراك من جديد بنفس الباقة
         $second = app(BookingService::class)->requestIndividualBooking($student, $package, $slot);
 
-        $this->assertSame('pending_teacher_confirmation', $second->status);
+        $this->assertSame('pending_payment', $second->status);
         $this->assertSame(2, DB::table('bookings')->where('package_id', $package->id)->count());
     }
 

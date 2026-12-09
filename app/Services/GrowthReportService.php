@@ -363,7 +363,9 @@ class GrowthReportService
             ->whereHas('package', fn ($q) => $q->where('is_trial', true));
 
         // confirmed_at لا يُملأ إلا عند الدفع أو حجز الأدمن اليدوي — اليدوي (بلا دفع) منفصل
+        // التمديد ليس اشتراكاً جديداً — إيراده يدخل في التقارير المالية لا في عدد الحجوزات
         $confirmedBookings = Booking::whereBetween('confirmed_at', [$from, $to])
+            ->withoutExtensions()
             ->where('status', '!=', 'cancelled')
             ->whereHas('package', fn ($q) => $q->where('is_trial', false));
         $confirmedEnrollments = Enrollment::whereBetween('confirmed_at', [$from, $to])->where('status', '!=', 'cancelled');

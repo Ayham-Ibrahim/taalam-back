@@ -66,7 +66,7 @@ class FinanceBookingController extends Controller
         $ids = collect($page->items())->groupBy('kind')->map(fn ($rows) => $rows->pluck('id'));
 
         $bookings = Booking::query()
-            ->with(['package:id,title', 'teacher:id,user_id', 'teacher.user:id,name', 'student:id,user_id', 'student.user:id,name'])
+            ->with(['package:id,title', 'teacher:id,user_id', 'teacher.user:id,name', 'student:id,user_id', 'student.user:id,name', 'parent:id,reference'])
             ->whereIn('id', $ids->get('booking', []))
             ->get()
             ->keyBy('id');
@@ -101,6 +101,9 @@ class FinanceBookingController extends Controller
                     'status' => $b->status,
                     // حجز أنشأه الأدمن مؤكَّداً فوراً بلا دفع عبر Stripe (BookingService::createManualBooking)
                     'is_manual' => (bool) $b->is_manual,
+                    // جلسات إضافية على اشتراك قائم — مرجع الحجز الأصلي للعرض
+                    'is_extension' => $b->isExtension(),
+                    'parent_reference' => $b->parent?->reference,
                     'is_first_payment' => $b->confirmed_at ? $firstPayments->get($b->student_id)?->booking_id == $b->id : null,
                     'created_at' => $b->created_at,
                     'confirmed_at' => $b->confirmed_at,

@@ -34,8 +34,10 @@ class ConversationService
         $this->openAfterCommit(function () use ($booking) {
             $booking->loadMissing(['student.user', 'teacher.user', 'package:id,title']);
 
-            $this->openFor($booking->student?->user, $booking->teacher?->user, 'تم تأكيد حجز جديد: '.$booking->package?->title, [
-                'event' => 'booking_confirmed',
+            $extended = $booking->isExtension();
+
+            $this->openFor($booking->student?->user, $booking->teacher?->user, ($extended ? "تم تمديد الاشتراك بـ {$booking->sessions_total} جلسة: " : 'تم تأكيد حجز جديد: ').$booking->package?->title, [
+                'event' => $extended ? 'booking_extended' : 'booking_confirmed',
                 'booking_id' => $booking->id,
             ]);
         });

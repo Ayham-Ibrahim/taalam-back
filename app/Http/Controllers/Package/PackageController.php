@@ -7,15 +7,18 @@ use App\Http\Requests\Package\ApprovePackageRequest;
 use App\Http\Requests\Package\CreatePackageRequest;
 use App\Http\Requests\Package\RejectPackageRequest;
 use App\Http\Requests\Package\UpdatePackageRequest;
+use App\Http\Requests\Package\UpdatePackageSchedulesRequest;
 use App\Http\Resources\Package\AdminPackageResource;
 use App\Http\Resources\Package\StudentPackageResource;
 use App\Http\Resources\Package\TeacherPackageResource;
+use App\Models\Booking;
 use App\Models\ClassSession;
 use App\Models\Package;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Services\BookingService;
 use App\Services\PackageApprovalService;
+use App\Services\PackageAvailabilityService;
 use App\Services\PackageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -155,13 +158,103 @@ class PackageController extends Controller
      * تُفلَت جلسة تقع فعلياً ضمن هذا اليوم عند الطالب لكنها تعبر حدود اليوم
      * بتوقيت UTC (نفس ملاحظة BookingService::slotsToAnchors تماماً).
      */
+    /**
+     * أوقات البداية المتاحة للحجز الفوري بين from وto (تاريخان شاملان بمنطقة timezone) — جاهزة
+     * بعد استبعاد المشغول وإجازات المعلم ومهلة التحضير، فلا تعيد الواجهة حساب قواعد الحجز.
+     * date/start_time بالمنطقة المطلوبة: ما يُرسَل كما هو في slots عند الحجز إن طابقت منطقة
+     * ملف الطالب (BookingService::studentTimezone). عام كـ busySlots لأن الزائر يحجز التجريبية.
+     */
+    public function availableSlots(Request $request, Package $package, PackageAvailabilityService $availability)
+    {
+        abort_unless($package->isBookable() && $package->isIndividual(), 404);
+
+        $validated = $request->validate([
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'timezone' => ['nullable', 'timezone:all'],
+        ]);
+
+        $timezone = $validated['timezone'] ?? ($request->user('sanctum')?->timezone ?? 'UTC');
+
+        if (Carbon::parse($validated['from'])->diffInDays(Carbon::parse($validated['to'])) >= PackageAvailabilityService::MAX_RANGE_DAYS) {
+            return $this->error('المدى المطلوب يجب ألا يتجاوز '.PackageAvailabilityService::MAX_RANGE_DAYS.' يوماً', 422);
+        }
+
+        return $this->success([
+            'timezone' => $timezone,
+            'session_duration_minutes' => $availability->durationMinutes(),
+            'min_notice_hours' => round($availability->minNoticeMinutes() / 60, 1),
+            'max_advance_days' => $availability->maxAdvanceDays(),
+            'slots' => $availability->availableStarts($package, $validated['from'], $validated['to'], $timezone),
+        ]);
+    }
+
+    /**
+     * الباقة المعطّلة غير قابلة للحجز لكنها قابلة للتمديد (BookingService::assertPackageExtendable) —
+     * فيبقى عرض أوقات معلمها المشغولة لمن له علاقة فعلية بها: طالب له اشتراك مدفوع فيها، معلمها،
+     * أو الأدمن. المؤرشفة لا تُمدَّد فلا استثناء لها.
+     */
+    private function mayExtendOnPackage(Request $request, Package $package): bool
+    {
+        $user = $request->user('sanctum');
+
+        if (! $user || $package->status === 'archived') {
+            return false;
+        }
+
+        if ($user->isAdmin() || $user->loadMissing('teacher')->teacher?->id === $package->teacher_id) {
+            return true;
+        }
+
+        $studentId = $user->loadMissing('student')->student?->id;
+
+        return $studentId !== null && $package->bookings()
+            ->where('student_id', $studentId)
+            ->whereIn('status', ['confirmed', 'active', 'completed'])
+            ->exists();
+    }
+
+    /**
+     * student_id (اختياري): المعلم يمدّد اشتراك طالبه بمواعيد يختارها (BookingService::createExtensionByTeacher)
+     * فيحتاج انشغال الطالب أيضاً (جلساته مع أي معلم) كي لا يختار وقتاً يرفضه فحص التعارض. أوقات فقط
+     * بلا تفاصيل، ولمعلم الباقة أو الأدمن فقط، ولطالب له حجز مع هذا المعلم — لا كشف لجدول أي طالب.
+     *
+     * @return Collection<int, ClassSession>
+     */
+    private function studentBusySessions(Request $request, Package $package, Carbon $dayStart, Carbon $dayEnd): Collection
+    {
+        $studentId = $request->integer('student_id');
+        $user = $request->user('sanctum');
+
+        if (! $studentId || ! $user) {
+            return collect();
+        }
+
+        $isPackageTeacher = $user->isAdmin() || $user->loadMissing('teacher')->teacher?->id === $package->teacher_id;
+        $isTheirStudent = Booking::where('student_id', $studentId)->where('teacher_id', $package->teacher_id)->exists();
+
+        if (! $isPackageTeacher || ! $isTheirStudent) {
+            return collect();
+        }
+
+        return ClassSession::query()
+            ->whereIn('status', ['scheduled', 'active'])
+            ->where('scheduled_at', '<', $dayEnd)
+            ->where('scheduled_at', '>', $dayStart->copy()->subDay())
+            ->whereHas('attendees', function ($attendees) use ($studentId) {
+                $attendees->where('student_id', $studentId);
+                ClassSession::constrainToLiveAttendee($attendees, excludeLapsedHolds: true);
+            })
+            ->get(['scheduled_at', 'duration_min']);
+    }
+
     public function busySlots(Request $request, Package $package)
     {
         // عمداً بلا PackagePolicy::view (تلك تقصر الرؤية على المعلم المالك/الأدمن
         // فقط، بينما هذه المعلومة يحتاجها أي طالب يستكشف الحجز — نفس منطق
         // indexForTeacher العام: أي مستخدم موثَّق قد يحجز هذه الباقة يحتاج معرفة
         // متى معلمها مشغول فعلاً، بصرف النظر عن ملكيته لها).
-        abort_unless($package->isBookable(), 404);
+        abort_unless($package->isBookable() || $this->mayExtendOnPackage($request, $package), 404);
 
         $date = $request->string('date')->value();
         abort_if(! $date, 422, 'التاريخ مطلوب');
@@ -189,7 +282,7 @@ class PackageController extends Controller
             ->where('scheduled_at', '<', $dayEnd)
             ->where('scheduled_at', '>', $dayStart->copy()->subDay())
             ->where(fn ($q) => $q->whereDoesntHave('attendees')
-                ->orWhereHas('attendees', fn ($a) => ClassSession::constrainToLiveAttendee($a)))
+                ->orWhereHas('attendees', fn ($a) => ClassSession::constrainToLiveAttendee($a, excludeLapsedHolds: true)))
             // جلسات هذه الباقة الجماعية نفسها (أنشأها أول منضم) ليست "انشغالاً" لمن
             // ينضم إليها لاحقاً — سيحضرها هو نفسه. نفس استثناء excludeSessionIds في
             // BookingService::joinGroupPackage، وإلا تظهر الباقة متعارضة مع نفسها.
@@ -197,6 +290,7 @@ class PackageController extends Controller
                 ->whereNull('booking_id')
                 ->orWhereDoesntHave('booking', fn ($b) => $b->where('package_id', $package->id))))
             ->get(['scheduled_at', 'duration_min'])
+            ->concat($this->studentBusySessions($request, $package, $dayStart, $dayEnd))
             ->filter(function (ClassSession $session) use ($dayStart) {
                 $end = $session->scheduled_at->copy()->addMinutes($session->duration_min);
 
@@ -215,6 +309,26 @@ class PackageController extends Controller
         $package = $this->packageService->updateDraft($package, $request->validated());
 
         return $this->success($this->resourceFor($package, $request->user()), 'تم تحديث الباقة بنجاح');
+    }
+
+    /** يضبط كل باقات المعلم الفردية على أوقات توفّره في ملفه الشخصي — PackageService::applyAvailabilityToAllPackages */
+    public function applyAvailabilityToAll(Request $request)
+    {
+        $user = $request->user();
+        $teacher = $user->loadMissing('teacher')->teacher;
+        abort_unless($teacher !== null, 403);
+
+        $count = $this->packageService->applyAvailabilityToAllPackages($teacher, $user);
+
+        return $this->success(['updated' => $count], "تم ضبط أوقات {$count} باقة على أوقات توفّرك — الحجوزات السابقة لا تتأثر");
+    }
+
+    /** أوقات باقة فردية معتمدة فقط — PackageService::updateIndividualSchedules */
+    public function updateSchedules(UpdatePackageSchedulesRequest $request, Package $package)
+    {
+        $package = $this->packageService->updateIndividualSchedules($package, $request->validated('schedules'), $request->user());
+
+        return $this->success($this->resourceFor($package, $request->user()), 'تم تحديث أوقات الباقة — الحجوزات السابقة لا تتأثر');
     }
 
     public function submit(Request $request, Package $package)

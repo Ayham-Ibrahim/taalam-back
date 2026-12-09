@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Session;
 
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\Booking;
 use App\Models\ClassSession;
 use App\Models\Enrollment;
@@ -114,6 +115,10 @@ class PendingActionsController extends Controller
                 'title' => $row['booking']->package?->title,
                 'subject' => $row['booking']->package?->subject?->name_ar,
                 'requested_slots' => $this->bookingService->requestedSlots($row['booking']),
+                // نفس المواعيد كلحظات UTC — تُعرض للمعلم بتوقيته لا بتوقيت الطالب
+                'requested_starts_at' => $row['booking']->requested_starts_at,
+                // طلب جلسات إضافية على اشتراك قائم لا اشتراك جديد
+                'is_extension' => $row['booking']->isExtension(),
                 'created_at' => $this->iso($row['booking']->created_at),
                 'deadline' => $this->iso($row['deadline']),
             ])
@@ -131,11 +136,40 @@ class PendingActionsController extends Controller
         $bookings = Booking::query()
             ->where('student_id', $studentId)
             ->where('status', 'pending_payment')
-            ->with(['teacher.user:id,name,avatar_path', 'package:id,title,subject_id,audience', 'package.subject:id,name_ar'])
-            ->get()
+            ->with([
+                'teacher.user:id,name,avatar_path',
+                'package:id,title,subject_id,audience',
+                'package.subject:id,name_ar',
+                'sessions' => fn ($q) => $q->select('id', 'booking_id', 'scheduled_at', 'duration_min')->orderBy('scheduled_at'),
+            ])
+            ->get();
+
+        // التمديدات التي أنشأها المعلم مباشرة (BookingService::createExtensionByTeacher) — لا عمود لها، السجل يكفي
+        $teacherCreatedIds = AuditLog::query()
+            ->where('action', 'booking.extension_created_by_teacher')
+            ->where('model_type', Booking::class)
+            ->whereIn('model_id', $bookings->filter->isExtension()->pluck('id'))
+            ->pluck('model_id')
+            ->flip();
+
+        $bookings = $bookings
             ->map(fn (Booking $b) => [
                 'kind' => 'booking',
                 'id' => $b->id,
+                'is_extension' => $b->isExtension(),
+                // تفاصيل التمديد: عدد جلساته ومواعيدها وسعر الجلسة ومن أنشأه
+                'extension' => $b->isExtension() ? [
+                    'parent_id' => $b->parent_booking_id,
+                    'reference' => $b->reference,
+                    'created_at' => $this->iso($b->created_at),
+                    'sessions_count' => $b->sessions_total,
+                    'price_per_session' => $b->sessions_total > 0 ? round((float) $b->amount_paid / $b->sessions_total, 2) : 0,
+                    'created_by_teacher' => $teacherCreatedIds->has($b->id),
+                    'sessions' => $b->sessions->map(fn (ClassSession $s) => [
+                        'scheduled_at' => $this->iso($s->scheduled_at),
+                        'duration_min' => $s->duration_min,
+                    ])->values(),
+                ] : null,
                 'title' => $b->package?->title,
                 'teacher_name' => $b->teacher?->user?->name,
                 'teacher_avatar' => $b->teacher?->user?->avatar_path,

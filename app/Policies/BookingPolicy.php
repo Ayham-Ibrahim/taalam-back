@@ -30,6 +30,18 @@ class BookingPolicy
         return $user->loadMissing('student')->student !== null;
     }
 
+    /** طلب جلسات إضافية على الاشتراك — صاحبه الطالب فقط */
+    public function extend(User $user, Booking $booking): bool
+    {
+        return $user->loadMissing('student')->student?->id === $booking->student_id;
+    }
+
+    /** تمديد اشتراك طالب بمواعيد يحددها المعلم مع طلب دفع للطالب — معلم الحجز أو الأدمن */
+    public function extendForStudent(User $user, Booking $booking): bool
+    {
+        return $user->isAdmin() || $user->loadMissing('teacher')->teacher?->id === $booking->teacher_id;
+    }
+
     public function createManual(User $user): bool
     {
         return $user->isAdmin();

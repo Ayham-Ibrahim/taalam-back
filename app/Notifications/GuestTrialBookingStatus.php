@@ -52,7 +52,7 @@ class GuestTrialBookingStatus extends Notification implements ShouldQueue
 
         if ($this->status === self::APPROVED) {
             $mail->subject('Your Free Session Is Confirmed')
-                ->line("{$teacherName} has confirmed your free session.");
+                ->line("Your free session with {$teacherName} is confirmed.");
 
             foreach ($this->booking->loadMissing('sessions')->sessions as $session) {
                 /** @var ClassSession $session */

@@ -56,8 +56,11 @@ class UpdatePackageRequest extends FormRequest
             'grades.*' => ['integer', 'distinct', 'min:1', 'max:12'],
             'schedules' => ['nullable', 'array', 'min:1', 'max:200'],
             'schedules.*.date' => ['nullable', 'required_if:session_format,group', 'date', 'after_or_equal:today'],
-            'schedules.*.start_time' => ['nullable', 'required_if:session_format,group', 'date_format:H:i'],
+            'schedules.*.start_time' => ['nullable', 'required_if:session_format,group', 'required_if:schedules.*.type,range,fixed', 'date_format:H:i'],
             'schedules.*.day_of_week' => ['nullable', 'required_if:session_format,individual', 'integer', 'min:0', 'max:6'],
+            // فردية: نطاق (start–end) أو ساعة محددة (start فقط) أو بلا ساعات (أيام فقط) — PackageService::syncIndividualSchedules
+            'schedules.*.type' => ['nullable', 'prohibited_if:session_format,group', Rule::in(['range', 'fixed'])],
+            'schedules.*.end_time' => ['nullable', 'prohibited_if:session_format,group', 'required_if:schedules.*.type,range', 'date_format:H:i', 'after:schedules.*.start_time'],
         ]);
     }
 
@@ -104,6 +107,12 @@ class UpdatePackageRequest extends FormRequest
             'schedules.*.date.after_or_equal' => 'لا يمكن اختيار تاريخ جلسة في الماضي',
             'schedules.*.start_time.required_if' => 'يرجى تحديد وقت بدء كل جلسة',
             'schedules.*.start_time.date_format' => 'صيغة وقت الجلسة غير صحيحة',
+            'schedules.*.type.in' => 'نوع الوقت المتاح غير صالح',
+            'schedules.*.type.prohibited_if' => 'الباقة الجماعية لا تقبل أوقاتاً متاحة — حدد تواريخ الجلسات',
+            'schedules.*.end_time.required_if' => 'يرجى تحديد نهاية النطاق',
+            'schedules.*.end_time.date_format' => 'صيغة نهاية النطاق غير صحيحة',
+            'schedules.*.end_time.after' => 'نهاية النطاق يجب أن تكون بعد بدايته',
+            'schedules.*.end_time.prohibited_if' => 'الباقة الجماعية لا تقبل نهاية وقت — تُحسب من مدة الجلسة',
             'schedules.*.day_of_week.required_if' => 'يرجى اختيار يوم واحد على الأقل من أيام التوفّر',
             'schedules.*.day_of_week.integer' => 'اليوم المختار غير صالح',
             'schedules.*.day_of_week.min' => 'اليوم المختار غير صالح',

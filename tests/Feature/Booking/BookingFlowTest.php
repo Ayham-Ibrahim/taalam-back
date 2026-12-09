@@ -11,6 +11,7 @@ use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\BookingRequestReceived;
+use App\Notifications\IndividualBookingConfirmed;
 use App\Services\BookingService;
 use App\Services\PricingService;
 use Illuminate\Database\QueryException;
@@ -20,11 +21,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
+use Tests\Concerns\CreatesLegacyBookingRequests;
 use Tests\TestCase;
 
 class BookingFlowTest extends TestCase
 {
-    use RefreshDatabase;
+    use CreatesLegacyBookingRequests, RefreshDatabase;
 
     protected function tearDown(): void
     {
@@ -32,7 +34,7 @@ class BookingFlowTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_individual_booking_request_and_approval_creates_sessions_and_payment(): void
+    public function test_individual_booking_is_instant_and_creates_sessions_and_payment(): void
     {
         Notification::fake();
         [$teacher] = $this->createVerifiedTeacher();
@@ -43,25 +45,12 @@ class BookingFlowTest extends TestCase
         $nextWednesday = Carbon::now()->next(3);
         $package->schedules()->create(['day_of_week' => $nextWednesday->dayOfWeek]);
 
-        $requested = app(BookingService::class)->requestIndividualBooking(
+        // الحجز فوري بلا موافقة المعلم — الجلسات والدفع المعلَّق يُنشآن في نفس الطلب
+        $booking = app(BookingService::class)->requestIndividualBooking(
             $student, $package, $this->weeklySlots($nextWednesday, 4),
         );
 
-        // الطلب لا يُنشئ جلسات ولا دفعاً — بانتظار موافقة المعلم فقط
-        $this->assertSame('pending_teacher_confirmation', $requested->status);
-        $this->assertSame(0, DB::table('class_sessions')->where('booking_id', $requested->id)->count());
-        $this->assertSame(0, DB::table('payments')->where('booking_id', $requested->id)->count());
-
-        // المعلم يُبلَّغ بالطلب فوراً — يبطل بحلول أول موعد مطلوب إن لم يوافق قبله
-        Notification::assertSentTo($teacherUser, BookingRequestReceived::class, function (BookingRequestReceived $n) use ($teacherUser, $requested, $nextWednesday) {
-            $data = $n->toArray($teacherUser);
-
-            return $data['bookingId'] === $requested->id
-                && $data['sessionsCount'] === 4
-                && Carbon::parse($data['deadline'])->isSameDay($nextWednesday);
-        });
-
-        $booking = app(BookingService::class)->approveIndividualRequest($requested, $teacherUser);
+        Notification::assertNotSentTo($teacherUser, BookingRequestReceived::class);
 
         // teacher_price=100 سعر الساعة/الجلسة الواحدة × 4 جلسات = 400 قبل الهامش، ثم ×1.6 = 640 للطالب
         $this->assertSame('pending_payment', $booking->status);
@@ -100,26 +89,36 @@ class BookingFlowTest extends TestCase
 
         // الباقة لم تُحجز نهائياً بعد (لم يُؤكَّد الدفع) — لا زيادة على enrolled_count
         $this->assertSame(0, $package->fresh()->enrolled_count);
+
+        // المعلم لا يُبلَّغ بحجز غير مدفوع — فقط عند تأكيده
+        Notification::assertNotSentTo($teacherUser, IndividualBookingConfirmed::class);
+
+        app(BookingService::class)->confirmBooking($booking);
+
+        Notification::assertSentTo($teacherUser, IndividualBookingConfirmed::class, function (IndividualBookingConfirmed $n) use ($teacherUser, $booking, $nextWednesday) {
+            $data = $n->toArray($teacherUser);
+
+            return $data['bookingId'] === $booking->id
+                && $data['sessionsCount'] === 4
+                && Carbon::parse($data['firstSessionAt'])->isSameDay($nextWednesday);
+        });
     }
 
-    /** باقة تجربة مجانية: موافقة المعلم تؤكّد الحجز مباشرة — لا Payment ولا Stripe ولا مهلة دفع */
-    public function test_approving_a_free_individual_package_request_confirms_it_without_payment(): void
+    /** باقة تجربة مجانية: الحجز يُؤكَّد فوراً — لا Payment ولا Stripe ولا مهلة دفع */
+    public function test_booking_a_free_individual_package_confirms_it_immediately_without_payment(): void
     {
         Queue::fake();
 
         [$teacher] = $this->createVerifiedTeacher();
-        $teacherUser = User::find($teacher->user_id);
         $package = $this->createFreeTrialPackage($teacher);
         $student = $this->createStudent();
 
         $nextWednesday = Carbon::now()->next(3);
         $package->schedules()->create(['day_of_week' => $nextWednesday->dayOfWeek]);
 
-        $requested = app(BookingService::class)->requestIndividualBooking(
+        $booking = app(BookingService::class)->requestIndividualBooking(
             $student, $package, $this->weeklySlots($nextWednesday, 1),
         );
-
-        $booking = app(BookingService::class)->approveIndividualRequest($requested, $teacherUser);
 
         $this->assertSame('confirmed', $booking->status);
         $this->assertNotNull($booking->confirmed_at);
@@ -132,25 +131,24 @@ class BookingFlowTest extends TestCase
 
     /**
      * قيد chk_packages_enrolled (enrolled_count <= capacity، والفردية capacity=1)
-     * كان يُفشل موافقة المعلم على ثاني طالب يحجز نفس الباقة الفردية.
+     * كان يُفشل تأكيد حجز ثاني طالب على نفس الباقة الفردية.
      */
-    public function test_second_student_can_be_approved_on_the_same_individual_package(): void
+    public function test_second_student_can_book_the_same_individual_package(): void
     {
         Queue::fake();
 
         [$teacher] = $this->createVerifiedTeacher();
-        $teacherUser = User::find($teacher->user_id);
         $package = $this->createFreeTrialPackage($teacher);
 
         $nextWednesday = Carbon::now()->next(3);
         $package->schedules()->create(['day_of_week' => $nextWednesday->dayOfWeek]);
 
         foreach (['10:00', '12:00'] as $time) {
-            $requested = app(BookingService::class)->requestIndividualBooking(
+            $booking = app(BookingService::class)->requestIndividualBooking(
                 $this->createStudent(), $package, $this->weeklySlots($nextWednesday, 1, $time),
             );
 
-            $this->assertSame('confirmed', app(BookingService::class)->approveIndividualRequest($requested, $teacherUser)->status);
+            $this->assertSame('confirmed', $booking->status);
         }
 
         $this->assertSame('active', $package->fresh()->status);
@@ -189,7 +187,7 @@ class BookingFlowTest extends TestCase
             $student, $package, $this->weeklySlots($nextWednesday, 4, '23:30'),
         );
 
-        $this->assertSame('pending_teacher_confirmation', $booking->status);
+        $this->assertSame('pending_payment', $booking->status);
     }
 
     /** نافذة ساعات محددة ليوم ما تقيّد الحجز بها حصراً — موعد خارجها يُرفض */
@@ -230,7 +228,7 @@ class BookingFlowTest extends TestCase
             $student, $package, $this->weeklySlots($nextWednesday, 4, '10:00'),
         );
 
-        $this->assertSame('pending_teacher_confirmation', $booking->status);
+        $this->assertSame('pending_payment', $booking->status);
     }
 
     /** نافذة ساعات محددة ليوم آخر لا تقيّد يوماً مختلفاً بلا نافذة خاصة به — يبقى متاحاً طوال اليوم */
@@ -251,7 +249,7 @@ class BookingFlowTest extends TestCase
             $student, $package, $this->weeklySlots($nextMonday, 4, '20:00'),
         );
 
-        $this->assertSame('pending_teacher_confirmation', $booking->status);
+        $this->assertSame('pending_payment', $booking->status);
     }
 
     public function test_confirm_booking_transitions_status_and_dispatches_bbb_job(): void
@@ -259,17 +257,15 @@ class BookingFlowTest extends TestCase
         Queue::fake();
 
         [$teacher] = $this->createVerifiedTeacher();
-        $teacherUser = User::find($teacher->user_id);
         $package = $this->createActiveIndividualPackage($teacher, teacherPrice: 100, margin: 60);
         $student = $this->createStudent();
 
         $nextWednesday = Carbon::now()->next(3);
         $package->schedules()->create(['day_of_week' => $nextWednesday->dayOfWeek]);
 
-        $requested = app(BookingService::class)->requestIndividualBooking(
+        $booking = app(BookingService::class)->requestIndividualBooking(
             $student, $package, $this->weeklySlots($nextWednesday, 4),
         );
-        $booking = app(BookingService::class)->approveIndividualRequest($requested, $teacherUser);
 
         $confirmed = app(BookingService::class)->confirmBooking($booking);
 
@@ -468,10 +464,9 @@ class BookingFlowTest extends TestCase
         $ok->assertStatus(201)->assertJsonPath('data.status', 'confirmed');
     }
 
-    public function test_individual_booking_request_http_flow_ends_with_checkout_url(): void
+    public function test_individual_booking_http_flow_ends_with_checkout_url(): void
     {
-        [$teacher, $teacherToken] = $this->createVerifiedTeacher();
-        $teacherUser = User::find($teacher->user_id);
+        [$teacher] = $this->createVerifiedTeacher();
         $package = $this->createActiveIndividualPackage($teacher, teacherPrice: 100, margin: 60);
         $student = $this->createStudent();
         $studentToken = User::find($student->user_id)->createToken('t')->plainTextToken;
@@ -488,16 +483,10 @@ class BookingFlowTest extends TestCase
         $request = $this->as($studentToken)->postJson("/api/packages/{$package->id}/bookings/individual", [
             'slots' => $this->weeklySlots($nextWednesday, 4),
         ]);
-        $request->assertStatus(201)->assertJsonPath('data.status', 'pending_teacher_confirmation');
+        // بلا موافقة المعلم: الحجز ينتقل للدفع مباشرة مع تنبيه بإمكانية التواصل مع المعلم
+        $request->assertStatus(201)->assertJsonPath('data.status', 'pending_payment');
+        $this->assertStringContainsString('التواصل مع المعلم', $request->json('message'));
         $bookingId = $request->json('data.id');
-
-        // طالب آخر (غير صاحب الطلب) لا يملك صلاحية الموافقة
-        $otherStudentToken = User::find($this->createStudent()->user_id)->createToken('t')->plainTextToken;
-        $forbidden = $this->as($otherStudentToken)->postJson("/api/bookings/{$bookingId}/approve");
-        $forbidden->assertStatus(403);
-
-        $approve = $this->as($teacherToken)->postJson("/api/bookings/{$bookingId}/approve");
-        $approve->assertStatus(200)->assertJsonPath('data.status', 'pending_payment');
 
         $checkout = $this->as($studentToken)->postJson("/api/bookings/{$bookingId}/checkout");
         $checkout->assertStatus(200);
@@ -506,20 +495,17 @@ class BookingFlowTest extends TestCase
         $this->assertSame(4, DB::table('class_sessions')->where('booking_id', $bookingId)->count());
     }
 
-    public function test_teacher_can_reject_individual_booking_request_with_reason(): void
+    /** طلب قديم بانتظار الموافقة (قبل الحجز الفوري) — يبقى للمعلم رفضه */
+    public function test_teacher_can_reject_legacy_individual_booking_request_with_reason(): void
     {
         [$teacher, $teacherToken] = $this->createVerifiedTeacher();
         $package = $this->createActiveIndividualPackage($teacher, teacherPrice: 100, margin: 60);
         $student = $this->createStudent();
-        $studentToken = User::find($student->user_id)->createToken('t')->plainTextToken;
 
         $nextWednesday = Carbon::now()->next(3);
         $package->schedules()->create(['day_of_week' => $nextWednesday->dayOfWeek]);
 
-        $request = $this->as($studentToken)->postJson("/api/packages/{$package->id}/bookings/individual", [
-            'slots' => $this->weeklySlots($nextWednesday, 4),
-        ]);
-        $bookingId = $request->json('data.id');
+        $bookingId = $this->createLegacyBookingRequest($student, $package, $this->weeklySlots($nextWednesday, 4))->id;
 
         $reject = $this->as($teacherToken)->postJson("/api/bookings/{$bookingId}/reject", [
             'reason' => 'الوقت غير مناسب',
@@ -534,28 +520,20 @@ class BookingFlowTest extends TestCase
         $approveAfterReject->assertStatus(422);
     }
 
-    public function test_teacher_cannot_approve_booking_request_after_requested_time_has_passed(): void
+    public function test_teacher_cannot_approve_legacy_booking_request_after_requested_time_has_passed(): void
     {
         [$teacher, $teacherToken] = $this->createVerifiedTeacher();
         $package = $this->createActiveIndividualPackage($teacher, teacherPrice: 100, margin: 60);
         $student = $this->createStudent();
-        $studentToken = User::find($student->user_id)->createToken('t')->plainTextToken;
 
         $today = Carbon::today();
         $package->schedules()->create(['day_of_week' => $today->dayOfWeek]);
 
-        // الطلب يُنشأ بموعد صالح (لحظات قليلة في المستقبل) — BookingService يرفض
-        // الآن أي موعد ماضٍ فعلاً عند الإنشاء نفسه (assertSlotsNotInPast)، فلا يمكن
-        // تمرير موعد ماضٍ مباشرة هنا. بدلاً من ذلك نُقدّم الساعة فعلياً بعد الإنشاء
-        // حتى يصبح هذا الموعد قد مضى وقته قبل أن يوافق المعلم.
-        $request = $this->as($studentToken)->postJson("/api/packages/{$package->id}/bookings/individual", [
-            // أقرب موعد (اليوم) هو الماضي بالفعل — لحظة انتهاء الطلب تُحسَب من
-            // أقرب جلسة، لا من كل الجلسات، فهذا وحده كافٍ لإبطال الطلب كاملاً
-            'slots' => $this->weeklySlots($today, 4, now()->addMinutes(5)->format('H:i')),
-        ]);
-        $request->assertStatus(201);
-
-        $bookingId = $request->json('data.id');
+        // أقرب موعد (اليوم بعد دقائق) — لحظة انتهاء الطلب تُحسَب من أقرب جلسة، لا من كل
+        // الجلسات، فمروره وحده كافٍ لإبطال الطلب كاملاً
+        $bookingId = $this->createLegacyBookingRequest(
+            $student, $package, $this->weeklySlots($today, 4, now()->addMinutes(5)->format('H:i')),
+        )->id;
 
         Carbon::setTestNow(now()->addHour());
 
@@ -578,7 +556,7 @@ class BookingFlowTest extends TestCase
         $this->assertSame(0, DB::table('payments')->where('booking_id', $bookingId)->count());
     }
 
-    public function test_teacher_can_filter_bookings_by_status_to_see_pending_requests(): void
+    public function test_teacher_can_filter_bookings_by_status_to_see_legacy_pending_requests(): void
     {
         [$teacher, $teacherToken] = $this->createVerifiedTeacher();
         $package = $this->createActiveIndividualPackage($teacher, teacherPrice: 100, margin: 60);
@@ -587,9 +565,7 @@ class BookingFlowTest extends TestCase
         $nextWednesday = Carbon::now()->next(3);
         $package->schedules()->create(['day_of_week' => $nextWednesday->dayOfWeek]);
 
-        $requested = app(BookingService::class)->requestIndividualBooking(
-            $student, $package, $this->weeklySlots($nextWednesday, 4),
-        );
+        $requested = $this->createLegacyBookingRequest($student, $package, $this->weeklySlots($nextWednesday, 4));
 
         $response = $this->as($teacherToken)->getJson('/api/bookings?status=pending_teacher_confirmation');
 

@@ -161,6 +161,7 @@ Route::middleware('throttle:guest-complaint')->post('complaints/guest', [Complai
 
 // أوقات معلم الباقة المشغولة — عامة كي يرى الزائر (حجز الجلسة المجانية بلا حساب) الأوقات المتاحة
 Route::get('packages/{package}/busy-slots', [PackageController::class, 'busySlots']);
+Route::get('packages/{package}/available-slots', [PackageController::class, 'availableSlots']);
 
 // حجز الباقة المجانية بلا حساب — رمز تحقق على البريد ثم الحجز به (GuestTrialBookingService)
 Route::middleware('throttle:guest-otp')->post('packages/{package}/guest-trial/code', [GuestTrialBookingController::class, 'sendCode']);
@@ -245,8 +246,10 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('packages', [PackageController::class, 'index']);
     Route::post('packages', [PackageController::class, 'store']);
+    Route::post('packages/apply-availability', [PackageController::class, 'applyAvailabilityToAll']);
     Route::get('packages/{package}', [PackageController::class, 'show']);
     Route::put('packages/{package}', [PackageController::class, 'update']);
+    Route::put('packages/{package}/schedules', [PackageController::class, 'updateSchedules']);
     Route::post('packages/{package}/submit', [PackageController::class, 'submit']);
     Route::post('packages/{package}/disable', [PackageController::class, 'disable']);
     Route::post('packages/{package}/enable', [PackageController::class, 'enable']);
@@ -307,6 +310,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('admin/campaigns', [CampaignController::class, 'store']);
     Route::put('admin/campaigns/{campaign}', [CampaignController::class, 'update']);
     Route::post('admin/campaign-packages', [CampaignPackageController::class, 'store']);
+    Route::post('bookings/{booking}/extend', [BookingController::class, 'extend']);
+    Route::post('bookings/{booking}/extend-for-student', [BookingController::class, 'extendForStudent'])->name('bookings.extend-for-student');
     Route::post('bookings/{booking}/approve', [BookingController::class, 'approveRequest']);
     Route::post('bookings/{booking}/reject', [BookingController::class, 'rejectRequest']);
     Route::post('bookings/{booking}/checkout', [BookingController::class, 'checkout']);

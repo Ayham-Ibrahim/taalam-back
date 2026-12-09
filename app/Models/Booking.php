@@ -5,6 +5,8 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class Booking extends Model
 {
@@ -19,6 +21,7 @@ class Booking extends Model
         'student_id',
         'teacher_id',
         'package_id',
+        'parent_booking_id',
         'coupon_id',
         'amount_paid',
         'teacher_amount',
@@ -82,6 +85,103 @@ class Booking extends Model
     public function package()
     {
         return $this->belongsTo(Package::class);
+    }
+
+    /** الحجز الأصلي لهذا التمديد — فارغ في الحجز الأصلي نفسه */
+    public function parent()
+    {
+        return $this->belongsTo(self::class, 'parent_booking_id');
+    }
+
+    /** تمديدات هذا الحجز (جلسات إضافية بنفس سعر الجلسة المدفوع فيه) */
+    public function extensions()
+    {
+        return $this->hasMany(self::class, 'parent_booking_id');
+    }
+
+    public function isExtension(): bool
+    {
+        return $this->parent_booking_id !== null;
+    }
+
+    /** الاشتراكات الأصلية فقط — لعدّ "حجوزات/اشتراكات جديدة" دون احتساب التمديدات */
+    public function scopeWithoutExtensions(Builder $query): Builder
+    {
+        return $query->whereNull('bookings.parent_booking_id');
+    }
+
+    /**
+     * آخر حلقة مدفوعة في سلسلة الاشتراك (الأصلي + تمديداته) — إشعارات قرب الانتهاء والانتهاء
+     * تخص الاشتراك كله، فالحجز الذي تليه حلقة مدفوعة لا يُعدّ منتهياً بانتهاء جلساته هو.
+     *
+     * @param  array<int, string>  $paidStatuses
+     */
+    public function scopeLastPaidInChain(Builder $query, array $paidStatuses): Builder
+    {
+        return $query->where(fn (Builder $q) => $q
+            ->where(fn (Builder $root) => $root
+                ->whereNull('bookings.parent_booking_id')
+                ->whereDoesntHave('extensions', fn (Builder $e) => $e->whereIn('status', $paidStatuses)))
+            ->orWhere(fn (Builder $extension) => $extension
+                ->whereNotNull('bookings.parent_booking_id')
+                ->whereNotExists(fn ($later) => $later->from('bookings as later')
+                    ->whereColumn('later.parent_booking_id', 'bookings.parent_booking_id')
+                    ->whereColumn('later.id', '>', 'bookings.id')
+                    ->whereIn('later.status', $paidStatuses)
+                    ->whereNull('later.deleted_at'))));
+    }
+
+    /**
+     * أسطر حضور جلسات سلسلة الاشتراك (الأصلي + تمديداته المدفوعة) مرتبطة بصف bookings الخارجي —
+     * لشروط whereExists على الاشتراك كله لا على الحجز وحده. class_sessions بلا اسم بديل.
+     *
+     * @param  array<int, string>  $paidStatuses
+     */
+    public static function chainSessionsQuery(array $paidStatuses): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('session_attendees as chain_sa')
+            ->join('class_sessions', 'class_sessions.id', '=', 'chain_sa.class_session_id')
+            ->join('bookings as chain_b', 'chain_b.id', '=', 'chain_sa.booking_id')
+            ->whereNull('chain_b.deleted_at')
+            ->whereIn('chain_b.status', $paidStatuses)
+            ->whereRaw('(chain_b.id = COALESCE(bookings.parent_booking_id, bookings.id) OR chain_b.parent_booking_id = COALESCE(bookings.parent_booking_id, bookings.id))');
+    }
+
+    /**
+     * معرّفات حجوزات السلسلة المدفوعة (الأصلي + تمديداته) لهذا الحجز
+     *
+     * @param  array<int, string>  $paidStatuses
+     */
+    public function paidChainIds(array $paidStatuses): \Illuminate\Support\Collection
+    {
+        $rootId = $this->parent_booking_id ?? $this->id;
+
+        return self::query()
+            ->whereIn('status', $paidStatuses)
+            ->where(fn (Builder $q) => $q->whereKey($rootId)->orWhere('parent_booking_id', $rootId))
+            ->pluck('id');
+    }
+
+    /**
+     * المواعيد المطلوبة كلحظات UTC (ISO 8601) بترتيب requested_slots نفسه — requested_slots وقت
+     * حائط بمنطقة الطالب وقت الطلب (requested_timezone)، فعرضها خاماً للمعلم يُظهرها بتوقيت الطالب
+     * لا بتوقيته. نفس تفسير BookingService::slotsToAnchors. للعرض فقط (append عند الحاجة).
+     *
+     * @return array<int, string>
+     */
+    public function getRequestedStartsAtAttribute(): array
+    {
+        $slots = ! empty($this->requested_slots)
+            ? $this->requested_slots
+            : ($this->requested_date && $this->requested_start_time
+                ? [['date' => Carbon::parse($this->requested_date)->toDateString(), 'start_time' => (string) $this->requested_start_time]]
+                : []);
+        $timezone = $this->requested_timezone ?? 'UTC';
+
+        return array_map(
+            fn (array $slot) => Carbon::parse($slot['date'], $timezone)->setTimeFromTimeString($slot['start_time'])->utc()->toIso8601String(),
+            $slots,
+        );
     }
 
     public function coupon()

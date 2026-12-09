@@ -14,9 +14,28 @@ class PackageSchedule extends Model
         return ['date' => 'date:Y-m-d'];
     }
 
+    /** نطاق: start_time–end_time، والطالب يبدأ في أي خطوة منه (booking_slot_step_minutes) */
+    public const SLOT_RANGE = 'range';
+
+    /** ساعة محددة: start_time بالضبط، بلا end_time */
+    public const SLOT_FIXED = 'fixed';
+
     public function package()
     {
         return $this->belongsTo(Package::class);
+    }
+
+    /**
+     * نوع الوقت المتاح في صفوف الباقة الفردية/الحملة (بلا date). null = صف يوم فقط
+     * (الباقات الفردية القديمة: الساعات من ساعات توفّر المعلم العامة) أو صف جماعي بتاريخ.
+     */
+    public function slotType(): ?string
+    {
+        if ($this->date || ! $this->start_time) {
+            return null;
+        }
+
+        return $this->end_time ? self::SLOT_RANGE : self::SLOT_FIXED;
     }
 
     /**
