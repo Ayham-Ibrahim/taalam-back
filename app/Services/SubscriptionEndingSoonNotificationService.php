@@ -40,12 +40,14 @@ class SubscriptionEndingSoonNotificationService
         Booking::query()
             ->whereIn('status', self::PAID_STATUSES)
             ->whereNull('ending_soon_notified_at')
+            // حجز تلاه تمديد مدفوع ليس نهاية الاشتراك — الإشعار يخص آخر حلقة في السلسلة
+            ->lastPaidInChain(self::PAID_STATUSES)
             ->whereNull('subscription_ended_notified_at')
+            // الجلسات على سلسلة الاشتراك كلها (الأصلي + تمديداته): تمديد بجلسة واحدة يُحسب مع جلسات أصله
             // عُقدت (انتهت) جلسة واحدة على الأقل
-            ->whereHas('attendees.session', fn ($s) => $notVoid($s)->whereRaw("{$endExpression} <= ?", [$now]))
-            // وبقيت جلسة واحدة بالضبط لم تنتهِ (قادمة أو جارية، بما فيها التعويضية والمؤجَّلة) — العدّ
-            // على أسطر الحضور (سطر لكل جلسة للحجز)؛ has('attendees.session', '=', 1) يعدّ داخل كل سطر
-            ->whereHas('attendees', fn ($a) => $a->whereHas('session', fn ($s) => $notVoid($s)->whereRaw("{$endExpression} > ?", [$now])), '=', 1)
+            ->whereExists($notVoid(Booking::chainSessionsQuery(self::PAID_STATUSES))->whereRaw("{$endExpression} <= ?", [$now]))
+            // وبقيت جلسة واحدة بالضبط لم تنتهِ (قادمة أو جارية، بما فيها التعويضية والمؤجَّلة)
+            ->where($notVoid(Booking::chainSessionsQuery(self::PAID_STATUSES))->selectRaw('COUNT(*)')->whereRaw("{$endExpression} > ?", [$now]), 1)
             ->with(['student.user:id,name,phone', 'package:id,title', 'teacher.user:id,name'])
             ->chunkById(100, function ($bookings) use ($admins, $notVoid, $endExpression, $now, &$sent) {
                 foreach ($bookings as $booking) {
@@ -59,7 +61,7 @@ class SubscriptionEndingSoonNotificationService
                     }
 
                     $lastSession = ClassSession::query()
-                        ->whereHas('attendees', fn ($a) => $a->where('booking_id', $booking->id))
+                        ->whereHas('attendees', fn ($a) => $a->whereIn('booking_id', $booking->paidChainIds(self::PAID_STATUSES)))
                         ->where($notVoid)
                         ->whereRaw("{$endExpression} > ?", [$now])
                         ->orderBy('scheduled_at')

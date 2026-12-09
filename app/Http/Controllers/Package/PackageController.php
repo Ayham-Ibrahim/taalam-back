@@ -11,6 +11,7 @@ use App\Http\Requests\Package\UpdatePackageSchedulesRequest;
 use App\Http\Resources\Package\AdminPackageResource;
 use App\Http\Resources\Package\StudentPackageResource;
 use App\Http\Resources\Package\TeacherPackageResource;
+use App\Models\Booking;
 use App\Models\ClassSession;
 use App\Models\Package;
 use App\Models\Teacher;
@@ -181,13 +182,72 @@ class PackageController extends Controller
         ]);
     }
 
+    /**
+     * الباقة المعطّلة غير قابلة للحجز لكنها قابلة للتمديد (BookingService::assertPackageExtendable) —
+     * فيبقى عرض أوقات معلمها المشغولة لمن له علاقة فعلية بها: طالب له اشتراك مدفوع فيها، معلمها،
+     * أو الأدمن. المؤرشفة لا تُمدَّد فلا استثناء لها.
+     */
+    private function mayExtendOnPackage(Request $request, Package $package): bool
+    {
+        $user = $request->user('sanctum');
+
+        if (! $user || $package->status === 'archived') {
+            return false;
+        }
+
+        if ($user->isAdmin() || $user->loadMissing('teacher')->teacher?->id === $package->teacher_id) {
+            return true;
+        }
+
+        $studentId = $user->loadMissing('student')->student?->id;
+
+        return $studentId !== null && $package->bookings()
+            ->where('student_id', $studentId)
+            ->whereIn('status', ['confirmed', 'active', 'completed'])
+            ->exists();
+    }
+
+    /**
+     * student_id (اختياري): المعلم يمدّد اشتراك طالبه بمواعيد يختارها (BookingService::createExtensionByTeacher)
+     * فيحتاج انشغال الطالب أيضاً (جلساته مع أي معلم) كي لا يختار وقتاً يرفضه فحص التعارض. أوقات فقط
+     * بلا تفاصيل، ولمعلم الباقة أو الأدمن فقط، ولطالب له حجز مع هذا المعلم — لا كشف لجدول أي طالب.
+     *
+     * @return Collection<int, ClassSession>
+     */
+    private function studentBusySessions(Request $request, Package $package, Carbon $dayStart, Carbon $dayEnd): Collection
+    {
+        $studentId = $request->integer('student_id');
+        $user = $request->user('sanctum');
+
+        if (! $studentId || ! $user) {
+            return collect();
+        }
+
+        $isPackageTeacher = $user->isAdmin() || $user->loadMissing('teacher')->teacher?->id === $package->teacher_id;
+        $isTheirStudent = Booking::where('student_id', $studentId)->where('teacher_id', $package->teacher_id)->exists();
+
+        if (! $isPackageTeacher || ! $isTheirStudent) {
+            return collect();
+        }
+
+        return ClassSession::query()
+            ->whereIn('status', ['scheduled', 'active'])
+            ->where('scheduled_at', '<', $dayEnd)
+            ->where('scheduled_at', '>', $dayStart->copy()->subDay())
+            ->whereHas('attendees', function ($attendees) use ($studentId) {
+                $attendees->where('student_id', $studentId);
+                ClassSession::constrainToLiveAttendee($attendees, excludeLapsedHolds: true);
+            })
+            ->get(['scheduled_at', 'duration_min']);
+    }
+
     public function busySlots(Request $request, Package $package)
     {
         // عمداً بلا PackagePolicy::view (تلك تقصر الرؤية على المعلم المالك/الأدمن
         // فقط، بينما هذه المعلومة يحتاجها أي طالب يستكشف الحجز — نفس منطق
         // indexForTeacher العام: أي مستخدم موثَّق قد يحجز هذه الباقة يحتاج معرفة
         // متى معلمها مشغول فعلاً، بصرف النظر عن ملكيته لها).
-        abort_unless($package->isBookable(), 404);
+        abort_unless($package->isBookable() || $this->mayExtendOnPackage($request, $package), 404);
 
         $date = $request->string('date')->value();
         abort_if(! $date, 422, 'التاريخ مطلوب');
@@ -223,6 +283,7 @@ class PackageController extends Controller
                 ->whereNull('booking_id')
                 ->orWhereDoesntHave('booking', fn ($b) => $b->where('package_id', $package->id))))
             ->get(['scheduled_at', 'duration_min'])
+            ->concat($this->studentBusySessions($request, $package, $dayStart, $dayEnd))
             ->filter(function (ClassSession $session) use ($dayStart) {
                 $end = $session->scheduled_at->copy()->addMinutes($session->duration_min);
 

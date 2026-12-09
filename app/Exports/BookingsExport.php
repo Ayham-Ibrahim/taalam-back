@@ -59,6 +59,7 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
                 'teacher.user:id,name',
                 'student:id,user_id',
                 'student.user:id,name',
+                'parent:id,reference',
             ])
             ->when(self::statusesFor($this->filters['status'] ?? null), fn ($q, $statuses) => $q->whereIn('status', $statuses))
             ->activityBetween($this->filters['date_from'] ?? null, $this->filters['date_to'] ?? null)
@@ -84,6 +85,7 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
             'تاريخ الدفع',
             'أول دفعة للطالب',
             'طريقة الدفع',
+            'نوع الحجز',
         ];
     }
 
@@ -110,6 +112,8 @@ class BookingsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
                 $booking->confirmed_at !== null => 'إلكتروني',
                 default => null,
             },
+            // التمديد: جلسات إضافية على اشتراك قائم بنفس سعر جلسته (BookingService::requestExtension)
+            $booking->isExtension() ? 'تمديد للحجز '.$booking->parent?->reference : 'اشتراك',
         ];
     }
 

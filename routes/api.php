@@ -309,6 +309,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('admin/campaigns', [CampaignController::class, 'store']);
     Route::put('admin/campaigns/{campaign}', [CampaignController::class, 'update']);
     Route::post('admin/campaign-packages', [CampaignPackageController::class, 'store']);
+    Route::post('bookings/{booking}/extend', [BookingController::class, 'extend']);
+    Route::post('bookings/{booking}/extend-for-student', [BookingController::class, 'extendForStudent'])->name('bookings.extend-for-student');
     Route::post('bookings/{booking}/approve', [BookingController::class, 'approveRequest']);
     Route::post('bookings/{booking}/reject', [BookingController::class, 'rejectRequest']);
     Route::post('bookings/{booking}/checkout', [BookingController::class, 'checkout']);

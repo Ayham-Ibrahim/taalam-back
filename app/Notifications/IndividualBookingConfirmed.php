@@ -12,6 +12,7 @@ use Illuminate\Support\Carbon;
 /**
  * للمعلم: طالب حجز باقة فردية وتأكّد الحجز (دفع أو باقة مجانية) — الحجز فوري بلا موافقته،
  * راجع BookingService::confirmBooking. بلا هذا الإشعار لا يعلم بالجلسات الجديدة إلا من لوحته.
+ * $isExtension: الطالب دفع جلسات إضافية على اشتراك قائم (تمديد) لا اشتراكاً جديداً.
  */
 class IndividualBookingConfirmed extends Notification implements ShouldQueue
 {
@@ -23,6 +24,7 @@ class IndividualBookingConfirmed extends Notification implements ShouldQueue
         private readonly string $packageTitle,
         private readonly int $sessionsCount,
         private readonly ?Carbon $firstSessionAt,
+        private readonly bool $isExtension = false,
     ) {
         // يُستدعى داخل معاملة الحجز (الباقة المجانية) أو webhook الدفع — لا يُرسل لما تراجع
         $this->afterCommit();
@@ -35,10 +37,13 @@ class IndividualBookingConfirmed extends Notification implements ShouldQueue
 
     public function toMail($notifiable): MailMessage
     {
-        $mail = (new MailMessage)
-            ->subject('New Booking Confirmed')
-            ->greeting("Hello {$notifiable->name},")
-            ->line("{$this->studentName} has booked your package \"{$this->packageTitle}\" ({$this->sessionsCount} sessions).");
+        $mail = (new MailMessage)->greeting("Hello {$notifiable->name},");
+
+        $mail = $this->isExtension
+            ? $mail->subject('Subscription Extension Confirmed')
+                ->line("{$this->studentName} has paid for {$this->sessionsCount} additional session(s) on their subscription to your package \"{$this->packageTitle}\".")
+            : $mail->subject('New Booking Confirmed')
+                ->line("{$this->studentName} has booked your package \"{$this->packageTitle}\" ({$this->sessionsCount} sessions).");
 
         if ($this->firstSessionAt) {
             // مخزّنة UTC دوماً — تُحوَّل لتوقيت المستلم نفسه قبل العرض
@@ -59,6 +64,7 @@ class IndividualBookingConfirmed extends Notification implements ShouldQueue
             'packageTitle' => $this->packageTitle,
             'sessionsCount' => $this->sessionsCount,
             'firstSessionAt' => $this->firstSessionAt?->toIso8601String(),
+            'isExtension' => $this->isExtension,
         ];
     }
 }

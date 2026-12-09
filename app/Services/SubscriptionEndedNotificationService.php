@@ -38,12 +38,15 @@ class SubscriptionEndedNotificationService
         Booking::query()
             ->whereIn('status', self::PAID_STATUSES)
             ->whereNull('subscription_ended_notified_at')
+            // حجز تلاه تمديد مدفوع ليس نهاية الاشتراك — الإشعار يخص آخر حلقة في السلسلة
+            ->lastPaidInChain(self::PAID_STATUSES)
+            // الجلسات على سلسلة الاشتراك كلها (الأصلي + تمديداته) — جلسة تمديد أبكر من آخر جلسات أصله لا تُنهيه
             // انتهت آخر جلسة له مؤخراً (ضمن MAX_DELAY_DAYS)
-            ->whereHas('attendees.session', fn ($s) => $s
+            ->whereExists(Booking::chainSessionsQuery(self::PAID_STATUSES)
                 ->whereNotIn('class_sessions.status', self::VOID_SESSION_STATUSES)
                 ->whereRaw("{$endExpression} >= ?", [$now->clone()->subDays(self::MAX_DELAY_DAYS)]))
             // ولا جلسة له لم تنتهِ بعد (قادمة أو جارية، بما فيها التعويضية والمؤجَّلة)
-            ->whereDoesntHave('attendees.session', fn ($s) => $s
+            ->whereNotExists(Booking::chainSessionsQuery(self::PAID_STATUSES)
                 ->whereNotIn('class_sessions.status', self::VOID_SESSION_STATUSES)
                 ->whereRaw("{$endExpression} > ?", [$now]))
             ->with(['student.user.primaryAccount', 'package:id,title', 'teacher.user:id,name'])

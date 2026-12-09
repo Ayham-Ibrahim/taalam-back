@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Booking\CreateManualBookingRequest;
 use App\Http\Requests\Booking\DeleteBookingRequest;
 use App\Http\Requests\Booking\RejectBookingRequest;
+use App\Http\Requests\Booking\RequestBookingExtensionRequest;
 use App\Http\Requests\Booking\RequestIndividualBookingRequest;
 use App\Models\Booking;
 use App\Models\Package;
@@ -45,7 +46,7 @@ class BookingController extends Controller
 
         $bookings = Booking::query()
             ->with([
-                'package:id,title,session_format,subject_id,audience',
+                'package:id,title,session_format,subject_id,audience,is_trial',
                 'package.subject:id,name_ar',
                 'package.curricula:id,name_ar',
                 'package.schedules:id,package_id,start_time,end_time',
@@ -53,6 +54,7 @@ class BookingController extends Controller
                 'teacher.user:id,name,avatar_path',
                 'student:id,user_id',
                 'student.user:id,name,avatar_path',
+                'parent:id,reference',
             ])
             ->visibleTo($user)
             ->when($request->filled('student_id'), fn ($q) => $q->where('student_id', $request->integer('student_id')))
@@ -60,6 +62,11 @@ class BookingController extends Controller
             ->createdBetween($request->input('date_from'), $request->input('date_to'))
             ->latest()
             ->paginate($request->integer('per_page', 20));
+
+        // الطلبات المعلَّقة: المواعيد المطلوبة كلحظات UTC — يعرضها كل طرف بتوقيته (لا بتوقيت الطالب الخام)
+        $bookings->getCollection()
+            ->where('status', 'pending_teacher_confirmation')
+            ->each->append('requested_starts_at');
 
         return $this->paginate($bookings);
     }
@@ -84,19 +91,43 @@ class BookingController extends Controller
         $this->bookingService->expireStalePendingPayments();
         $booking->refresh();
 
-        return $this->success($booking->load([
+        $booking->append('requested_starts_at');
+
+        // آخر موعد لطلب تمديد الاشتراك (null = بلا مهلة بعد) — الفحص الملزم في requestExtension
+        $booking->setAttribute('extendable_until', $booking->isExtension()
+            ? null
+            : $this->bookingService->extensionDeadline($booking)?->toIso8601String());
+
+        $booking->load([
             'attendedSessions',
             'attendedSessions.teacher.user:id,name,avatar_path',
             'attendedSessions.rescheduleRequests' => fn ($q) => $q->select('id', 'class_session_id', 'requested_by', 'status', 'created_at')
                 ->where('status', 'pending')
                 ->latest(),
             'payments',
-            'package:id,title,description,session_format,sessions_count,audience',
+            // subject_id: بدونه لا تُحمَّل علاقة package.subject فتظهر المادة فارغة
+            'package:id,title,description,subject_id,session_format,sessions_count,audience,is_trial',
             'package.subject:id,name_ar',
             'package.curricula:id,name_ar',
-            'package.schedules:id,package_id,start_time,end_time',
-            'teacher.user:id,name,avatar_path',
-        ]));
+            // day_of_week: أيام الباقة الفردية لاختيار مواعيد التمديد
+            'package.schedules:id,package_id,day_of_week,start_time,end_time',
+            // timezone وساعات التوفّر: لتعطيل أوقات التمديد خارج ساعات عمل المعلم (بمنطقته هو)
+            'teacher.user:id,name,avatar_path,timezone',
+            'teacher.availabilityTimes:id,teacher_id,day_of_week,start_time,end_time',
+            'parent:id,reference,sessions_total',
+            'extensions:id,parent_booking_id,reference,status,sessions_total,sessions_used,sessions_remaining,amount_paid,currency,hold_expires_at,confirmed_at,created_at,requested_slots,requested_date,requested_start_time,requested_timezone,cancellation_reason',
+            // جلسات التمديدات تُعرض مع جلسات الاشتراك الأصلي في صفحته
+            'extensions.attendedSessions',
+            'extensions.attendedSessions.teacher.user:id,name,avatar_path',
+            'extensions.attendedSessions.rescheduleRequests' => fn ($q) => $q->select('id', 'class_session_id', 'requested_by', 'status', 'created_at')
+                ->where('status', 'pending')
+                ->latest(),
+        ]);
+
+        // المواعيد المطلوبة لكل تمديد كلحظات UTC — تُعرض بتوقيت حساب المشاهد
+        $booking->extensions->each->append('requested_starts_at');
+
+        return $this->success($booking);
     }
 
     /** الطالب يحجز باقة فردية فوراً — موعد مستقل لكل جلسة من الأوقات المتاحة، ثم الدفع. */
@@ -118,6 +149,36 @@ class BookingController extends Controller
             : 'تم حجز المواعيد مؤقتاً، أكمل الدفع لتأكيد الحجز — يمكنك التواصل مع المعلم عبر المحادثات قبل الدفع أو بعده';
 
         return $this->success($booking, $message, 201);
+    }
+
+    /**
+     * الطالب يمدّد اشتراكه الفردي بنفس سعر الجلسة الذي دفعه — فوري بلا موافقة المعلم:
+     * المواعيد تُحجز ويرجع التمديد pending_payment، ثم checkout كأي حجز فردي.
+     */
+    public function extend(RequestBookingExtensionRequest $request, Booking $booking)
+    {
+        $extension = $this->bookingService->requestExtension(
+            $booking,
+            $request->user()->loadMissing('student')->student,
+            $request->validated('slots'),
+        );
+
+        return $this->success($extension, 'تم حجز مواعيد التمديد، أكمل الدفع لتأكيدها', 201);
+    }
+
+    /**
+     * المعلم يمدّد اشتراك طالبه بمواعيد يحددها — الجلسات تُنشأ فوراً، والطالب يُبلَّغ بطلب الدفع
+     * ويدفع من صفحة اشتراكه خلال مهلة الحجز.
+     */
+    public function extendForStudent(RequestBookingExtensionRequest $request, Booking $booking)
+    {
+        $extension = $this->bookingService->createExtensionByTeacher(
+            $booking,
+            $request->user(),
+            $request->validated('slots'),
+        );
+
+        return $this->success($extension, 'تم تمديد الاشتراك وإرسال طلب الدفع للطالب', 201);
     }
 
     /** المعلم يوافق على طلب حجز فردي — تُنشأ الجلسات ويُنشأ الدفع المعلَّق. */

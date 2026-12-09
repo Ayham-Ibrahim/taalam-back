@@ -84,6 +84,14 @@ class SettingsSeeder extends Seeder
                 'description' => 'كل حجز غير مدفوع يحجز مواعيد المعلم طوال مهلة الدفع',
             ],
             [
+                'key' => 'booking_extension_window_days',
+                'value' => '30',
+                'type' => 'integer',
+                'group' => 'booking',
+                'label_ar' => 'مهلة تمديد الاشتراك بعد آخر جلسة (يوم)',
+                'description' => 'يستطيع الطالب طلب جلسات إضافية بنفس سعر جلسة اشتراكه ما دام الاشتراك قائماً أو خلال هذه المدة من نهاية آخر جلسة فيه، وبعدها يشترك في الباقة من جديد',
+            ],
+            [
                 'key' => 'session_duration_minutes',
                 'value' => '60',
                 'type' => 'integer',
