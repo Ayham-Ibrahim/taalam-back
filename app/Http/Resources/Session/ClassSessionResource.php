@@ -77,8 +77,8 @@ class ClassSessionResource extends JsonResource
                 fn () => (bool) $this->has_makeup,
             ),
             'recording_url' => $this->recording_url,
-            // تقارير الجلسة PDF من BBB (واحد لكل مرة فُتحت فيها غرفتها) — للأدمن فقط
-            'bbb_report_urls' => $this->when($isAdmin, fn () => $this->bbb_report_urls ?? []),
+            // تقارير الجلسة PDF من BBB (واحد لكل مرة فُتحت فيها غرفتها) — لصاحب الجلسة والأدمن
+            'bbb_report_urls' => $this->when($isTeacher, fn () => $this->bbb_report_urls ?? []),
             // نتيجة الحضور كما يراها تقرير BBB (مراقبة فقط) — null إن لم يصل تقرير. للأدمن في القائمة فقط
             'report_monitor' => $this->when(
                 $isAdmin && $this->relationLoaded('attendanceReports'),
