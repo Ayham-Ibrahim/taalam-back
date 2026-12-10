@@ -44,6 +44,9 @@ class Package extends Model
         'platform_margin_percent',
         'student_price',
         'platform_revenue',
+        'pending_teacher_price',
+        'price_change_requested_at',
+        'price_change_rejection_reason',
         'currency',
         'discount_percent',
         'grades',
@@ -62,6 +65,8 @@ class Package extends Model
             'platform_margin_percent' => 'decimal:2',
             'student_price' => 'decimal:2',
             'platform_revenue' => 'decimal:2',
+            'pending_teacher_price' => 'decimal:2',
+            'price_change_requested_at' => 'datetime',
             'discount_percent' => 'decimal:2',
             'grades' => 'array',
             'submitted_at' => 'datetime',
@@ -119,6 +124,11 @@ class Package extends Model
         return $this->audience === self::AUDIENCE_CAMPAIGN;
     }
 
+    /** سعر جديد طلبه المعلم لباقة معتمدة ولم يبتّ فيه الأدمن بعد */
+    public function hasPendingPriceChange(): bool
+    {
+        return $this->pending_teacher_price !== null;
+    }
     /** الباقات المعروضة للجميع — كل عرض عام (بحث، ملف المعلم، الإحصائيات) يمر عبرها */
     public function scopePublicAudience(Builder $query): Builder
     {
