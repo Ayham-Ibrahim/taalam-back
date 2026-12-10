@@ -30,6 +30,10 @@ class TeacherPackageResource extends JsonResource
             'sessions_count' => $this->sessions_count,
             'teacher_price' => (float) $this->teacher_price,
             'student_price' => $this->student_price !== null ? (float) $this->student_price : null,
+            // سعر ساعة جديد بانتظار موافقة الإدارة — teacher_price يبقى المعتمد حتى ذلك
+            'pending_teacher_price' => $this->pending_teacher_price !== null ? (float) $this->pending_teacher_price : null,
+            'price_change_requested_at' => $this->price_change_requested_at,
+            'price_change_rejection_reason' => $this->price_change_rejection_reason,
             'currency' => $this->currency,
             'discount_percent' => $this->discount_percent !== null ? (float) $this->discount_percent : null,
             'status' => $this->status,

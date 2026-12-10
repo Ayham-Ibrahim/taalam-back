@@ -250,6 +250,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('packages/{package}', [PackageController::class, 'show']);
     Route::put('packages/{package}', [PackageController::class, 'update']);
     Route::put('packages/{package}/schedules', [PackageController::class, 'updateSchedules']);
+    Route::put('packages/{package}/details', [PackageController::class, 'updateApproved']);
+    Route::post('packages/{package}/price-change/approve', [PackageController::class, 'approvePriceChange']);
+    Route::post('packages/{package}/price-change/reject', [PackageController::class, 'rejectPriceChange']);
     Route::post('packages/{package}/submit', [PackageController::class, 'submit']);
     Route::post('packages/{package}/disable', [PackageController::class, 'disable']);
     Route::post('packages/{package}/enable', [PackageController::class, 'enable']);

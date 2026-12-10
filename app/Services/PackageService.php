@@ -19,6 +19,7 @@ class PackageService
     public function __construct(
         private readonly SettingsService $settings,
         private readonly NotificationService $notifications,
+        private readonly PricingService $pricing,
     ) {}
 
     /**
@@ -140,7 +141,7 @@ class PackageService
     {
         if ($package->status !== 'draft') {
             throw ValidationException::withMessages([
-                'status' => ['لا يمكن تعديل الباقة إلا في حالة المسودة — عطّل الباقة الحالية وأنشئ باقة جديدة بدلاً من ذلك'],
+                'status' => ['هذا النموذج للمسودة فقط — الباقة المعتمدة يُعدَّل عنوانها ووصفها وسعرها وعدد جلساتها من تعديل الباقة المعتمدة'],
             ]);
         }
 
@@ -173,6 +174,93 @@ class PackageService
         }
 
         return $package->fresh(['curricula', 'stages', 'schedules']);
+    }
+
+    /**
+     * تعديل باقة معتمدة (نشطة/ممتلئة/معطّلة) بلا إعادتها للمراجعة — الحجوزات القائمة لا تتأثر
+     * بأي شيء هنا: مبلغها وعدد جلساتها نسخة وقت الحجز (createBookingRecord)، والتمديد يُسعَّر
+     * من الاشتراك الأصلي لا من الباقة.
+     *
+     * - العنوان والوصف: فوراً.
+     * - سعر الساعة: يُحفظ في pending_teacher_price وتبقى الباقة قابلة للحجز بسعرها الحالي حتى
+     *   يعتمده الأدمن (PackageApprovalService::approvePriceChange). إرسال السعر الحالي نفسه
+     *   يلغي طلب تغيير معلّق.
+     * - عدد الجلسات: فوراً، ويُعاد حساب سعر الطالب بنفس سعر الساعة ونسبة المنصة المعتمدين.
+     *   الجماعية جلساتها مشتركة بين كل المنضمين وتتولّد من جدولها عند أول انضمام
+     *   (BookingService::sessionsFor) — فلا يتغير عددها إلا قبل أي حجز، ومع تواريخ جديدة
+     *   بعدد الجلسات الجديد.
+     * - المجانية: جلسة واحدة بسعر صفر دائماً، فالعنوان والوصف فقط.
+     */
+    public function updateApproved(Package $package, array $data, User $user): Package
+    {
+        if (! in_array($package->status, ['active', 'full', 'disabled'], true)) {
+            throw ValidationException::withMessages([
+                'status' => ['هذا التعديل للباقات المعتمدة فقط — المسودة تُعدَّل من نموذج الباقة نفسه'],
+            ]);
+        }
+
+        $priceChanged = array_key_exists('teacher_price', $data)
+            && round((float) $data['teacher_price'], 2) !== round((float) ($package->pending_teacher_price ?? $package->teacher_price), 2);
+        $countChanged = array_key_exists('sessions_count', $data)
+            && (int) $data['sessions_count'] !== $package->sessions_count;
+
+        if ($package->is_trial && ($priceChanged || $countChanged)) {
+            throw ValidationException::withMessages([
+                'package' => ['الباقة المجانية جلسة واحدة بسعر صفر — يمكن تعديل عنوانها ووصفها فقط'],
+            ]);
+        }
+
+        if ($countChanged && ! $package->isIndividual()) {
+            if ($package->bookings()->exists()) {
+                throw ValidationException::withMessages([
+                    'sessions_count' => ['لا يمكن تغيير عدد جلسات باقة جماعية عليها حجوزات — جلساتها مشتركة بين المنضمين'],
+                ]);
+            }
+
+            if (empty($data['schedules'])) {
+                throw ValidationException::withMessages([
+                    'schedules' => ['حدّد تاريخاً لكل جلسة من جلسات الباقة الجديدة'],
+                ]);
+            }
+        }
+
+        return DB::transaction(function () use ($package, $data, $user, $priceChanged, $countChanged) {
+            $old = $package->only(['title', 'description', 'sessions_count', 'student_price', 'platform_revenue', 'pending_teacher_price']);
+
+            $package->fill(array_intersect_key($data, array_flip(['title', 'description'])));
+
+            if ($countChanged) {
+                $package->sessions_count = (int) $data['sessions_count'];
+                $computed = $this->pricing->calculateStudentPrice(
+                    (float) $package->teacher_price,
+                    (float) $package->platform_margin_percent,
+                    $package->sessions_count,
+                );
+                $package->student_price = $computed['student_price'];
+                $package->platform_revenue = $computed['platform_revenue'];
+            }
+
+            if ($priceChanged) {
+                $newPrice = round((float) $data['teacher_price'], 2);
+                $backToCurrent = $newPrice === round((float) $package->teacher_price, 2);
+
+                $package->pending_teacher_price = $backToCurrent ? null : $newPrice;
+                $package->price_change_requested_at = $backToCurrent ? null : now();
+                $package->price_change_rejection_reason = null;
+            }
+
+            $package->save();
+
+            if ($countChanged && ! $package->isIndividual()) {
+                // التواريخ تُدخل الآن بمنطقة المعلم الحالية (نفس updateDraft)
+                $package->update(['schedule_timezone' => $package->teacher->loadMissing('user')->user->timezone ?? $package->schedule_timezone]);
+                $this->syncSchedules($package, $data['schedules'], $package->teacher);
+            }
+
+            $this->audit('package.updated_after_approval', $package, $old, $package->only(array_keys($old)), null, $user->id);
+
+            return $package->fresh(['curricula', 'stages', 'schedules', 'subject:id,name_ar']);
+        });
     }
 
     /**

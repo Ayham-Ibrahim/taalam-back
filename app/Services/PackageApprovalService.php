@@ -24,14 +24,7 @@ class PackageApprovalService
             ]);
         }
 
-        $min = (float) $this->settings->get('min_platform_margin_percent', 0);
-        $max = (float) $this->settings->get('max_platform_margin_percent', 1000);
-
-        if ($marginPercent < $min || $marginPercent > $max) {
-            throw ValidationException::withMessages([
-                'platform_margin_percent' => ["نسبة المنصة يجب أن تكون بين {$min}% و {$max}%"],
-            ]);
-        }
+        $this->assertMarginInRange($marginPercent);
 
         // teacher_price دائماً سعر الساعة الواحدة (كل جلسة = ساعة واحدة) — السعر الكلي × sessions_count
         $computed = $this->pricing->calculateStudentPrice((float) $package->teacher_price, $marginPercent, $package->sessions_count);
@@ -76,5 +69,73 @@ class PackageApprovalService
         $this->audit('package.rejected', $package, $old, ['status' => 'rejected'], $reason);
 
         return $package;
+    }
+
+    /**
+     * اعتماد سعر ساعة جديد طلبه المعلم لباقة معتمدة (PackageService::updateApproved) — يسري على
+     * الحجوزات الجديدة فقط، والقائمة تبقى بمبالغها وقت الحجز. بلا نسبة تبقى نسبة الباقة الحالية.
+     */
+    public function approvePriceChange(Package $package, User $admin, ?float $marginPercent): Package
+    {
+        if (! $package->hasPendingPriceChange()) {
+            throw ValidationException::withMessages([
+                'package' => ['لا يوجد طلب تغيير سعر معلّق لهذه الباقة'],
+            ]);
+        }
+
+        $marginPercent ??= (float) $package->platform_margin_percent;
+        $this->assertMarginInRange($marginPercent);
+
+        $computed = $this->pricing->calculateStudentPrice((float) $package->pending_teacher_price, $marginPercent, $package->sessions_count);
+
+        $old = $package->only(['teacher_price', 'platform_margin_percent', 'student_price', 'platform_revenue']);
+
+        $package->update([
+            'teacher_price' => $package->pending_teacher_price,
+            'platform_margin_percent' => $marginPercent,
+            'student_price' => $computed['student_price'],
+            'platform_revenue' => $computed['platform_revenue'],
+            'pending_teacher_price' => null,
+            'price_change_requested_at' => null,
+            'price_change_rejection_reason' => null,
+        ]);
+
+        $this->audit('package.price_change_approved', $package, $old, $package->only(array_keys($old)), null, $admin->id);
+
+        return $package;
+    }
+
+    /** السعر المعتمد الحالي يبقى كما هو، والسبب يظهر للمعلم */
+    public function rejectPriceChange(Package $package, User $admin, string $reason): Package
+    {
+        if (! $package->hasPendingPriceChange()) {
+            throw ValidationException::withMessages([
+                'package' => ['لا يوجد طلب تغيير سعر معلّق لهذه الباقة'],
+            ]);
+        }
+
+        $old = $package->only(['pending_teacher_price']);
+
+        $package->update([
+            'pending_teacher_price' => null,
+            'price_change_requested_at' => null,
+            'price_change_rejection_reason' => $reason,
+        ]);
+
+        $this->audit('package.price_change_rejected', $package, $old, ['pending_teacher_price' => null], $reason, $admin->id);
+
+        return $package;
+    }
+
+    private function assertMarginInRange(float $marginPercent): void
+    {
+        $min = (float) $this->settings->get('min_platform_margin_percent', 0);
+        $max = (float) $this->settings->get('max_platform_margin_percent', 1000);
+
+        if ($marginPercent < $min || $marginPercent > $max) {
+            throw ValidationException::withMessages([
+                'platform_margin_percent' => ["نسبة المنصة يجب أن تكون بين {$min}% و {$max}%"],
+            ]);
+        }
     }
 }

@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Package;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Package\ApprovePackagePriceChangeRequest;
 use App\Http\Requests\Package\ApprovePackageRequest;
 use App\Http\Requests\Package\CreatePackageRequest;
 use App\Http\Requests\Package\RejectPackageRequest;
+use App\Http\Requests\Package\UpdateApprovedPackageRequest;
 use App\Http\Requests\Package\UpdatePackageRequest;
 use App\Http\Requests\Package\UpdatePackageSchedulesRequest;
 use App\Http\Resources\Package\AdminPackageResource;
@@ -45,6 +47,7 @@ class PackageController extends Controller
                 'teacher_price', 'platform_margin_percent', 'student_price', 'platform_revenue',
                 'currency', 'discount_percent', 'grades', 'status', 'submitted_at', 'approved_at',
                 'approved_by', 'rejection_reason', 'created_at', 'audience', 'schedule_timezone',
+                'pending_teacher_price', 'price_change_requested_at', 'price_change_rejection_reason',
             ])
             ->with(['teacher:id,user_id,teacher_type', 'teacher.user:id,name', 'subject:id,name_ar', 'curricula:id,name_ar', 'schedules'])
             ->when(! $user->isAdmin(), fn ($q) => $q->whereHas('teacher', fn ($t) => $t->where('user_id', $user->id)))
@@ -55,6 +58,8 @@ class PackageController extends Controller
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
             ->when($request->filled('audience'), fn ($q) => $q->where('audience', $request->string('audience')))
             ->when($request->filled('subject_id'), fn ($q) => $q->where('subject_id', $request->integer('subject_id')))
+            // طلبات تغيير السعر بانتظار موافقة الأدمن
+            ->when($request->boolean('pending_price_change'), fn ($q) => $q->whereNotNull('pending_teacher_price'))
             // منتقي باقات نمط "عرض خاص" بالهيرو (لوحة الأدمن) — يستثني الباقات
             // الجماعية التي خلصت كل مواعيدها (لا معنى لعرضها كـ"عرض خاص" حين
             // تنتهي)، الباقات الفردية تبقى كما هي دائماً
@@ -309,6 +314,34 @@ class PackageController extends Controller
         $package = $this->packageService->updateDraft($package, $request->validated());
 
         return $this->success($this->resourceFor($package, $request->user()), 'تم تحديث الباقة بنجاح');
+    }
+
+    /** تعديل باقة معتمدة — تغيير السعر ينتظر موافقة الأدمن (PackageService::updateApproved) */
+    public function updateApproved(UpdateApprovedPackageRequest $request, Package $package)
+    {
+        $package = $this->packageService->updateApproved($package, $request->validated(), $request->user());
+
+        $message = $package->hasPendingPriceChange()
+            ? 'تم حفظ التعديلات — السعر الجديد بانتظار موافقة الإدارة، والباقة متاحة بسعرها الحالي حتى ذلك'
+            : 'تم تحديث الباقة — الحجوزات السابقة لا تتأثر';
+
+        return $this->success($this->resourceFor($package, $request->user()), $message);
+    }
+
+    public function approvePriceChange(ApprovePackagePriceChangeRequest $request, Package $package)
+    {
+        $margin = $request->validated('platform_margin_percent');
+
+        $package = $this->approvalService->approvePriceChange($package, $request->user(), $margin !== null ? (float) $margin : null);
+
+        return $this->success($this->resourceFor($package, $request->user()), 'تم اعتماد السعر الجديد للباقة');
+    }
+
+    public function rejectPriceChange(RejectPackageRequest $request, Package $package)
+    {
+        $package = $this->approvalService->rejectPriceChange($package, $request->user(), $request->validated('reason'));
+
+        return $this->success($this->resourceFor($package, $request->user()), 'تم رفض السعر الجديد — يبقى السعر الحالي');
     }
 
     /** يضبط كل باقات المعلم الفردية على أوقات توفّره في ملفه الشخصي — PackageService::applyAvailabilityToAllPackages */
