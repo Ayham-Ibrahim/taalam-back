@@ -151,7 +151,7 @@ class CampaignPackageTest extends TestCase
             ->assertJsonPath('data.is_from_campaign', true);
 
         $student->user->refresh();
-        $this->assertSame('pending_teacher_confirmation', $service->requestIndividualBooking($student->fresh(), $public, $this->slots($day->copy()->addWeeks(12), 1))->status);
+        $this->assertSame('pending_payment', $service->requestIndividualBooking($student->fresh(), $public, $this->slots($day->copy()->addWeeks(12), 1))->status);
     }
 
     public function test_converted_account_keeps_its_unused_campaign_right(): void

@@ -33,17 +33,22 @@ class Package extends Model
         'description',
         'subject_id',
         'session_format',
+        'is_flexible',
         'is_trial',
         'audience',
         'capacity',
         'enrolled_count',
         'sessions_count',
+        'max_sessions',
         'session_duration_min',
         'validity_days',
         'teacher_price',
         'platform_margin_percent',
         'student_price',
         'platform_revenue',
+        'pending_teacher_price',
+        'price_change_requested_at',
+        'price_change_rejection_reason',
         'currency',
         'discount_percent',
         'grades',
@@ -58,10 +63,14 @@ class Package extends Model
     {
         return [
             'is_trial' => 'boolean',
+            'is_flexible' => 'boolean',
+            'max_sessions' => 'integer',
             'teacher_price' => 'decimal:2',
             'platform_margin_percent' => 'decimal:2',
             'student_price' => 'decimal:2',
             'platform_revenue' => 'decimal:2',
+            'pending_teacher_price' => 'decimal:2',
+            'price_change_requested_at' => 'datetime',
             'discount_percent' => 'decimal:2',
             'grades' => 'array',
             'submitted_at' => 'datetime',
@@ -114,11 +123,29 @@ class Package extends Model
         return $this->session_format === 'individual';
     }
 
+    /** باقة حرة: الطالب يختار عدد جلساته بين sessions_count (الأدنى) وmax_sessions (الأعلى) */
+    public function isFlexible(): bool
+    {
+        return $this->is_flexible && $this->isIndividual();
+    }
+
+    public function allowsSessionsCount(int $count): bool
+    {
+        return $this->isFlexible()
+            ? $count >= $this->sessions_count && $count <= $this->max_sessions
+            : $count === $this->sessions_count;
+    }
+
     public function isCampaign(): bool
     {
         return $this->audience === self::AUDIENCE_CAMPAIGN;
     }
 
+    /** سعر جديد طلبه المعلم لباقة معتمدة ولم يبتّ فيه الأدمن بعد */
+    public function hasPendingPriceChange(): bool
+    {
+        return $this->pending_teacher_price !== null;
+    }
     /** الباقات المعروضة للجميع — كل عرض عام (بحث، ملف المعلم، الإحصائيات) يمر عبرها */
     public function scopePublicAudience(Builder $query): Builder
     {

@@ -105,7 +105,12 @@ class GuestTrialBookingService
 
         $user = $booking->loadMissing('student.user')->student->user;
 
-        $this->notifications->send($user, new GuestTrialBookingStatus($booking, GuestTrialBookingStatus::RECEIVED), 'guest_trial.received');
+        // الحجز فوري والتجريبية مجانية فتُؤكَّد فوراً — RECEIVED يبقى لما لم يتأكد لأي سبب
+        if ($booking->status === 'confirmed') {
+            $this->notifications->send($user, new GuestTrialBookingStatus($booking, GuestTrialBookingStatus::APPROVED), 'guest_trial.approved');
+        } else {
+            $this->notifications->send($user, new GuestTrialBookingStatus($booking, GuestTrialBookingStatus::RECEIVED), 'guest_trial.received');
+        }
 
         return $booking;
     }

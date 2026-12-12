@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Session;
 
+use App\Exports\ClassSessionsExport;
 use App\Models\Booking;
 use App\Models\ClassSession;
 use App\Models\Course;
@@ -15,6 +16,7 @@ use App\Models\Teacher;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Maatwebsite\Excel\Facades\Excel;
 use Tests\TestCase;
 
 class ClassSessionListTest extends TestCase
@@ -664,6 +666,48 @@ class ClassSessionListTest extends TestCase
     /**
      * @return array{0: Teacher, 1: string}
      */
+    /** تصدير صفحة "الجلسات" يطبّق نفس فلاتر القائمة (المعلم/الحالة/التاريخ) بلا ترقيم صفحات */
+    public function test_admin_exports_sessions_to_excel_with_the_list_filters(): void
+    {
+        Excel::fake();
+
+        [$teacher] = $this->createVerifiedTeacher();
+        [$otherTeacher] = $this->createVerifiedTeacher();
+        [$booking, $held] = $this->createBookingWithSession($teacher, now()->subDays(2));
+        $this->attendeeFor($held, $booking);
+        $held->update(['status' => 'completed', 'attendance_outcome' => ClassSession::OUTCOME_ATTENDED]);
+        [$upcomingBooking, $upcoming] = $this->createBookingWithSession($teacher, now()->addDay());
+        $this->attendeeFor($upcoming, $upcomingBooking);
+        [$otherBooking, $otherHeld] = $this->createBookingWithSession($otherTeacher, now()->subDays(2));
+        $this->attendeeFor($otherHeld, $otherBooking);
+        $otherHeld->update(['status' => 'completed', 'attendance_outcome' => ClassSession::OUTCOME_ATTENDED]);
+
+        $adminToken = User::factory()->admin()->create()->createToken('t')->plainTextToken;
+
+        $this->as($adminToken)->get("/api/class-sessions/export?teacher_id={$teacher->id}&status=held")->assertOk();
+
+        Excel::assertDownloaded('sessions.xlsx', function (ClassSessionsExport $export) use ($held) {
+            $rows = $export->collection();
+            $row = $export->map($rows->first());
+
+            return $rows->pluck('id')->all() === [$held->id]
+                && $row[8] === 'مكتملة'
+                && $row[9] === 'انعقدت'
+                // مستحق الجلسة: teacher_amount 100 ÷ sessions_total 4
+                && $row[12] === 25.0;
+        });
+    }
+
+    public function test_only_admins_can_export_sessions(): void
+    {
+        [, $teacherToken] = $this->createVerifiedTeacher();
+
+        $this->as($teacherToken)->getJson('/api/class-sessions/export')->assertStatus(403);
+        $this->as(User::factory()->student()->create()->createToken('t')->plainTextToken)
+            ->getJson('/api/class-sessions/export')
+            ->assertStatus(403);
+    }
+
     private function createVerifiedTeacher(string $teacherType = 'school'): array
     {
         $teacherUser = User::factory()->teacher()->create();

@@ -4,6 +4,7 @@ namespace App\Http\Requests\Booking;
 
 use App\Models\Booking;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 /**
  * موعد مستقل لكل جلسة (وليس تاريخاً/وقتاً واحداً يتكرر أسبوعياً على كل
@@ -33,6 +34,9 @@ class RequestIndividualBookingRequest extends FormRequest
             // التحقق الفعلي من صلاحية الكود لهذه الباقة يتم في CouponService —
             // هنا فقط شكل الحقل، تماماً مثل slots أعلاه.
             'coupon_code' => ['nullable', 'string', 'max:30'],
+            // المنطقة التي اختار بها الطالب date/start_time (الواجهة ترسل منطقة الحساب، نفس منطقة
+            // available-slots) — صريحة كي لا يُفسَّر الموعد بمنطقة غير التي عُرض بها
+            'timezone' => ['nullable', 'string', Rule::in(timezone_identifiers_list())],
         ];
     }
 }

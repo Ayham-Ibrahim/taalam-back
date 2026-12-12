@@ -29,6 +29,18 @@ class PackagePolicy
         return $user->loadMissing('teacher')->teacher?->id === $package->teacher_id;
     }
 
+    /** اسم/وصف/سعر/عدد جلسات باقة معتمدة — للمعلم المالك، وباقة الحملة يديرها الأدمن */
+    public function updateApproved(User $user, Package $package): bool
+    {
+        return ! $package->isCampaign() && $user->loadMissing('teacher')->teacher?->id === $package->teacher_id;
+    }
+
+    /** أوقات الباقة الفردية بعد اعتمادها — للمعلم المالك فقط، وباقة الحملة أوقاتها للأدمن */
+    public function updateSchedules(User $user, Package $package): bool
+    {
+        return ! $package->isCampaign() && $user->loadMissing('teacher')->teacher?->id === $package->teacher_id;
+    }
+
     public function submit(User $user, Package $package): bool
     {
         return $user->loadMissing('teacher')->teacher?->id === $package->teacher_id;

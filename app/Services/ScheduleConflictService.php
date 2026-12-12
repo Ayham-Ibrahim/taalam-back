@@ -68,7 +68,7 @@ class ScheduleConflictService
                     $scheduleOwner,
                     fn ($q) => $q->whereHas('attendees', function ($a) use ($scheduleOwner) {
                         $a->where('student_id', $scheduleOwner->id);
-                        ClassSession::constrainToLiveAttendee($a);
+                        ClassSession::constrainToLiveAttendee($a, excludeLapsedHolds: true);
                     }),
                     fn ($q) => $q->whereRaw('1 = 0'),
                 )
@@ -78,7 +78,7 @@ class ScheduleConflictService
                         $q->where('teacher_id', $teacherId)
                             ->where(function ($q2) {
                                 $q2->whereDoesntHave('attendees')
-                                    ->orWhereHas('attendees', fn ($a) => ClassSession::constrainToLiveAttendee($a));
+                                    ->orWhereHas('attendees', fn ($a) => ClassSession::constrainToLiveAttendee($a, excludeLapsedHolds: true));
                             });
                     }));
             })

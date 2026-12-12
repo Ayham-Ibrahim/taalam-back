@@ -40,6 +40,13 @@ class UpdateSettingRequest extends FormRequest
                         return;
                     }
 
+                    if ($this->route('key') === 'max_flexible_packages_per_teacher'
+                        && (filter_var($value, FILTER_VALIDATE_INT) === false || (int) $value < 0)) {
+                        $fail('عدد الباقات الحرة يجب أن يكون رقماً صحيحاً لا يقل عن 0.');
+
+                        return;
+                    }
+
                     if ($this->route('key') === 'contact_email' && ! filter_var($value, FILTER_VALIDATE_EMAIL)) {
                         $fail('يرجى إدخال بريد إلكتروني صحيح.');
                     }

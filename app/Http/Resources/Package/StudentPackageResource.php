@@ -39,6 +39,13 @@ class StudentPackageResource extends JsonResource
             'capacity' => $this->capacity,
             'enrolled_count' => $this->enrolled_count,
             'sessions_count' => $this->sessions_count,
+            // باقة حرة: الطالب يختار عدد جلساته من sessions_count إلى max_sessions ويدفع session_price × العدد
+            // — student_price سعر الحد الأدنى ("يبدأ من")، وهو مضاعف session_price بالضبط (PricingService::calculatePackagePrice)
+            'is_flexible' => $this->resource->isFlexible(),
+            'max_sessions' => $this->resource->isFlexible() ? $this->max_sessions : null,
+            'session_price' => $this->resource->isFlexible() && $this->student_price !== null
+                ? round((float) $this->student_price / $this->sessions_count, 2)
+                : null,
             'student_price' => $this->student_price !== null ? (float) $this->student_price : null,
             'currency' => $this->currency,
             'discount_percent' => $this->discount_percent !== null ? (float) $this->discount_percent : null,
@@ -47,7 +54,7 @@ class StudentPackageResource extends JsonResource
             'stages' => $this->whenLoaded('stages'),
             'grades' => $this->grades,
             'schedules' => $this->whenLoaded('schedules', fn () => $this->schedules->map(fn ($s) => [
-                'id' => $s->id, 'date' => $s->date?->toDateString(), 'day_of_week' => $s->day_of_week, 'start_time' => $s->start_time, 'end_time' => $s->end_time,
+                'id' => $s->id, 'date' => $s->date?->toDateString(), 'day_of_week' => $s->day_of_week, 'start_time' => $s->start_time, 'end_time' => $s->end_time, 'type' => $s->slotType(),
                 // اللحظة الفعلية (UTC) — date/start_time بمنطقة المعلم، لا منطقة من يعرضها
                 'starts_at' => $s->startsAt($this->schedule_timezone)?->toIso8601String(),
             ])),

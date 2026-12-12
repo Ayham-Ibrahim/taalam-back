@@ -33,10 +33,16 @@ class AdminPackageResource extends JsonResource
             'capacity' => $this->capacity,
             'enrolled_count' => $this->enrolled_count,
             'sessions_count' => $this->sessions_count,
+            // باقة حرة: sessions_count حدها الأدنى، والطالب يختار عدده حتى max_sessions
+            'is_flexible' => (bool) $this->is_flexible,
+            'max_sessions' => $this->max_sessions,
             'teacher_price' => (float) $this->teacher_price,
             'platform_margin_percent' => $this->platform_margin_percent !== null ? (float) $this->platform_margin_percent : null,
             'student_price' => $this->student_price !== null ? (float) $this->student_price : null,
             'platform_revenue' => $this->platform_revenue !== null ? (float) $this->platform_revenue : null,
+            'pending_teacher_price' => $this->pending_teacher_price !== null ? (float) $this->pending_teacher_price : null,
+            'price_change_requested_at' => $this->price_change_requested_at,
+            'price_change_rejection_reason' => $this->price_change_rejection_reason,
             'currency' => $this->currency,
             'discount_percent' => $this->discount_percent !== null ? (float) $this->discount_percent : null,
             'status' => $this->status,
@@ -48,7 +54,7 @@ class AdminPackageResource extends JsonResource
             'stages' => $this->whenLoaded('stages'),
             'grades' => $this->grades,
             'schedules' => $this->whenLoaded('schedules', fn () => $this->schedules->map(fn ($s) => [
-                'id' => $s->id, 'date' => $s->date?->toDateString(), 'day_of_week' => $s->day_of_week, 'start_time' => $s->start_time, 'end_time' => $s->end_time,
+                'id' => $s->id, 'date' => $s->date?->toDateString(), 'day_of_week' => $s->day_of_week, 'start_time' => $s->start_time, 'end_time' => $s->end_time, 'type' => $s->slotType(),
                 // اللحظة الفعلية (UTC) — date/start_time بمنطقة المعلم، لا منطقة من يعرضها
                 'starts_at' => $s->startsAt($this->schedule_timezone)?->toIso8601String(),
             ])),

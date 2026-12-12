@@ -15,6 +15,8 @@ class StudentProfileResource extends JsonResource
             'name' => $this->user->name,
             'email' => $this->user->email,
             'phone' => $this->user->phone,
+            // لعرض أوقات الجلسات بتوقيت الطالب للمعلم (تمديد اشتراكه بمواعيد يحددها المعلم)
+            'timezone' => $this->user->timezone,
             'avatar_path' => $this->user->avatar_path,
             'education_type' => $this->education_type,
             'curriculum' => $this->whenLoaded('curriculum', fn () => $this->curriculum?->name_ar),

@@ -122,7 +122,7 @@ class FetchBbbReportsTest extends TestCase
         $this->assertSame(['https://meet.example/reports/pdf/old'], $old->fresh()->bbb_report_urls);
     }
 
-    public function test_report_urls_are_shown_to_admins_only(): void
+    public function test_report_urls_are_shown_to_admins_and_session_teacher(): void
     {
         $teacher = $this->createTeacher();
         $session = $this->createSession($teacher, now()->subHours(2), 'meeting-a');
@@ -134,7 +134,7 @@ class FetchBbbReportsTest extends TestCase
 
         $this->actingAs($teacher->user)->getJson("/api/class-sessions/{$session->id}")
             ->assertOk()
-            ->assertJsonMissingPath('data.bbb_report_urls');
+            ->assertJsonPath('data.bbb_report_urls', ['https://meet.example/reports/pdf/r1']);
     }
 
     /** @return array{url: string, start: int, end: int} */
