@@ -48,12 +48,18 @@ class ClassSessionController extends Controller
             // يختفيان بعد إنشائها (تعويضية واحدة لكل جلسة) — ضمن نفس الاستعلام لا استعلام لكل جلسة
             ->withExists('makeupSessions as has_makeup')
             ->when($request->user()->isAdmin(), fn ($q) => $q->with([self::JOIN_LOGS_RELATION, 'attendanceReports', ...self::STUDENT_TIMEZONE_RELATIONS]))
-            // المعلم: هل دخل هو والطالب — يحدد ظهور زر "نسخ رابط التقييم" بالجدول. علَمان فقط (لا
-            // سجل الانضمام نفسه، فهو لصفحة التفاصيل)، محسوبان ضمن نفس الاستعلام لا استعلام لكل جلسة
-            ->when($request->user()->isTeacher(), fn ($q) => $q->withExists([
+            // المعلم والطالب: هل دخل هو والطرف الآخر — يحدد ظهور رابط تقييم الجودة (نفس الشرط
+            // لزر "نسخ رابط التقييم" لدى المعلم ولقسم "جلسات بانتظار تقييمك" لدى الطالب). علَمان
+            // فقط (لا سجل الانضمام نفسه، فهو لصفحة التفاصيل)، محسوبان ضمن نفس الاستعلام لا استعلام لكل جلسة
+            ->when($request->user()->isTeacher() || $request->user()->isStudent(), fn ($q) => $q->withExists([
                 'joinLogs as teacher_joined' => fn ($j) => $j->where('role', 'teacher'),
                 'joinLogs as student_joined' => fn ($j) => $j->where('role', 'student'),
             ]))
+            // علامة "تم تقييم الجلسة" لدى الطالب صاحبها تحديداً — لا أي حاضر آخر بجلسة جماعية
+            ->when(
+                ($studentId = $request->user()->loadMissing('student')->student?->id) !== null,
+                fn ($q) => $q->withExists(['qualityRatings as quality_rated_by_me' => fn ($r) => $r->where('student_id', $studentId)])
+            )
             ->paginate($request->integer('per_page', 20));
 
         // مبلغ مستحق المعلم من كل جلسة — للأدمن فقط، لصفحة الجلسات الحالية دفعة واحدة

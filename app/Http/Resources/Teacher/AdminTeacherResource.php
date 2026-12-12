@@ -32,6 +32,11 @@ class AdminTeacherResource extends JsonResource
             'ratingAvg' => (float) $this->rating_avg,
             'reviewsCount' => $this->reviews_count,
             'city' => $this->city,
+            'country' => $this->whenLoaded('country', fn () => $this->country ? [
+                'id' => $this->country->id,
+                'name_ar' => $this->country->name_ar,
+                'code' => $this->country->code,
+            ] : null),
             'address' => $this->address,
             'website' => $this->website,
             'bio' => $this->bio,

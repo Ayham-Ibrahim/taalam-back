@@ -18,6 +18,7 @@ use App\Notifications\PasswordResetByAdmin;
 use App\Notifications\TeacherEmailChangedByAdmin;
 use App\Notifications\TeacherInvited;
 use App\Notifications\TeacherVerificationReviewed;
+use App\Support\PhoneNormalizer;
 use App\Traits\LogsAuditEvents;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -217,10 +218,17 @@ class TeacherService
             $teacher->user->update(['name' => $name]);
         }
 
-        if ($hasPhone && $phone !== $teacher->user->phone) {
+        // نفس الرقم بصيغة مكافئة ليس تغييراً — والمعلم لا يصل هنا برقم جديد متى كان وسيلة دخوله (PhoneUnchangedWhenLoginByPhone)
+        $samePhone = $phone !== null && $teacher->user->normalized_phone !== null
+            && PhoneNormalizer::toInternational($phone) === $teacher->user->normalized_phone;
+
+        if ($hasPhone && $phone !== $teacher->user->phone && ! $samePhone) {
             $oldPhone = $teacher->user->phone;
             $teacher->user->update(['phone' => $phone]);
-            $this->audit('teacher.phone_updated_by_admin', $teacher, ['phone' => $oldPhone], ['phone' => $phone]);
+
+            if ($actor?->isAdmin()) {
+                $this->audit('teacher.phone_updated_by_admin', $teacher, ['phone' => $oldPhone], ['phone' => $phone]);
+            }
         }
 
         $addsOwnEmail = $email !== null && $email !== '' && $teacher->user->email === null

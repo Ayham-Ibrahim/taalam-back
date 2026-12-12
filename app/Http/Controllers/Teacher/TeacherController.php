@@ -138,7 +138,7 @@ class TeacherController extends Controller
 
         $teacher->load([
             'user:id,name,avatar_path,timezone', 'subjects', 'curricula', 'languages', 'majors', 'videos', 'faqs',
-            'experiences', 'activeBadgeAwards', 'availabilityTimes',
+            'experiences', 'activeBadgeAwards', 'availabilityTimes', 'country:id,name_ar,code',
         ]);
         if ($isManager) {
             // الأحدث أولاً — قد يرفع المعلم أكثر من وثيقة لنفس النوع بعد رفض
@@ -171,6 +171,7 @@ class TeacherController extends Controller
         $teacher->load([
             'academicSupporter:id,teacher_id',
             'user:id,name,email,phone,avatar_path',
+            'country:id,name_ar,code',
             // الأحدث أولاً — قد يرفع المعلم أكثر من وثيقة لنفس النوع بعد رفض
             // سابق؛ الواجهة تعرض أول تطابق لكل نوع فقط، فيجب أن يكون الأحدث.
             'verificationDocuments' => fn ($q) => $q->latest(),

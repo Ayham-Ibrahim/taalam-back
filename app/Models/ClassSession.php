@@ -132,6 +132,11 @@ class ClassSession extends Model
         return $this->hasMany(SessionAttendee::class);
     }
 
+    public function qualityRatings(): HasMany
+    {
+        return $this->hasMany(SessionQualityRating::class);
+    }
+
     /** سجل الانضمام (زر "انضم") — للعرض على الأدمن فقط، لا يدخل في أي منطق آخر */
     public function joinLogs()
     {

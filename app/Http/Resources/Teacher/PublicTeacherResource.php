@@ -23,7 +23,11 @@ class PublicTeacherResource extends JsonResource
             'teaching_philosophy_quote' => $this->teaching_philosophy_quote,
             'teaching_philosophy_text' => $this->teaching_philosophy_text,
             'thank_you_message' => $this->thank_you_message,
-            'city' => $this->city,
+            // city النصي القديم لم يعد يُعرَض علناً — الدولة فقط (country_id)،
+            // اختيارية من قائمة بدل نص حر (راجع migration add_country_id_to_teachers_table)
+            'country' => $this->whenLoaded('country', fn () => $this->country ? [
+                'id' => $this->country->id, 'name_ar' => $this->country->name_ar, 'code' => $this->country->code,
+            ] : null),
             'qualification' => $this->qualification,
             'experience_years' => $this->experience_years,
             'age_groups' => $this->age_groups,

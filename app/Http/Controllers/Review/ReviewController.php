@@ -31,7 +31,13 @@ class ReviewController extends Controller
         $student = $request->user()->loadMissing('student')->student;
 
         $reviews = Review::where('student_id', $student?->id ?? 0)
-            ->with('teacher.user:id,name,avatar_path')
+            ->with([
+                'teacher.user:id,name,avatar_path',
+                // اسم الباقة ورقم الجلسة — لعرضهما ببطاقة التقييم (StudentReviewsPage)
+                'session:id,sequence_no,booking_id,course_id',
+                'session.booking.package:id,title',
+                'session.course:id,title',
+            ])
             ->latest()
             ->paginate($request->integer('per_page', 20));
 

@@ -6,6 +6,7 @@ use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\TeacherEmailChangedByAdmin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
@@ -181,6 +182,7 @@ class UpdateTeacherProfileTest extends TestCase
 
     public function test_admin_can_fix_the_teacher_phone_and_teacher_cannot(): void
     {
+        config(['auth.phone_login.driver' => 'log']);
         [$teacher, $token] = $this->createTeacher();
         $teacher->user->update(['phone' => '0201099035467']);
         $adminToken = User::factory()->admin()->create()->createToken('t')->plainTextToken;
@@ -193,8 +195,24 @@ class UpdateTeacherProfileTest extends TestCase
         $this->assertSame('201099035467', $teacher->user->fresh()->normalized_phone);
         $this->assertDatabaseHas('audit_logs', ['action' => 'teacher.phone_updated_by_admin']);
 
-        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['phone' => '+201000000001'])->assertStatus(200);
+        // الرقم وسيلة دخوله — يتغير برمز واتساب (me/phone) لا من هنا
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['phone' => '+201000000001'])
+            ->assertStatus(422)->assertJsonValidationErrors('phone');
         $this->assertSame('+201099035467', $teacher->user->fresh()->phone);
+
+        // إعادة إرسال رقمه الحالي (ولو بصيغة مكافئة) مع بقية النموذج لا تُرفض ولا تُسجَّل تعديلاً
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['phone' => '201099035467', 'bio' => 'نبذة'])->assertStatus(200);
+        $this->assertSame('+201099035467', $teacher->user->fresh()->phone);
+        $this->assertSame(1, DB::table('audit_logs')->where('action', 'teacher.phone_updated_by_admin')->count());
+    }
+
+    public function test_teacher_can_change_the_phone_while_phone_login_is_off(): void
+    {
+        [$teacher, $token] = $this->createTeacher();
+
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['phone' => '+201000000001'])->assertStatus(200);
+        $this->assertSame('+201000000001', $teacher->user->fresh()->phone);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'teacher.phone_updated_by_admin']);
     }
 
     public function test_admin_cannot_set_a_duplicate_teacher_email(): void

@@ -2,10 +2,9 @@
 
 namespace App\Http\Requests\Profile;
 
+use App\Rules\PhoneUnchangedWhenLoginByPhone;
 use App\Rules\UniquePhone;
 use App\Services\PhoneOtpService;
-use App\Support\PhoneNormalizer;
-use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -25,7 +24,7 @@ class UpdateMyProfileRequest extends FormRequest
 
         return [
             'name' => ['required', 'string', 'max:150'],
-            'phone' => [...$phoneFormat, new UniquePhone($this->user()->id), $this->phoneUnchangedWhenLoginByPhone()],
+            'phone' => [...$phoneFormat, new UniquePhone($this->user()->id), new PhoneUnchangedWhenLoginByPhone($this->user())],
             // طالب أو معلم سجّل برقمه بلا بريد يضيفه من ملفه مرة واحدة — تغيير بريد قائم ليس من هذا المسار
             'email' => app(PhoneOtpService::class)->logsInByPhone($this->user()) && $this->user()->email === null && ! $this->user()->isSiblingAccount()
                 ? ['nullable', 'email', 'max:150', 'unique:users,email']
@@ -38,34 +37,10 @@ class UpdateMyProfileRequest extends FormRequest
         ];
     }
 
-    /**
-     * رقم الطالب والمعلم هو وسيلة دخوله متى فُعّل الدخول بالهاتف — يتغير فقط بإثبات ملكية الرقم الجديد
-     * (PhoneOtpService::confirmPhoneChange)، وإلا يستولي على الحساب كل من وصل لجلسة مفتوحة.
-     */
+    /** الرقم المقفل لا يتغير من هنا (PhoneUnchangedWhenLoginByPhone) */
     public function lockedPhone(): bool
     {
-        $phoneOtp = app(PhoneOtpService::class);
-
-        return $phoneOtp->logsInByPhone($this->user()) && $phoneOtp->enabled();
-    }
-
-    private function phoneUnchangedWhenLoginByPhone(): Closure
-    {
-        return function (string $attribute, mixed $value, Closure $fail) {
-            if (! $this->lockedPhone()) {
-                return;
-            }
-
-            $user = $this->user();
-            $unchanged = blank($value)
-                ? blank($user->phone)
-                : $value === $user->phone
-                    || ($user->normalized_phone !== null && PhoneNormalizer::toInternational((string) $value) === $user->normalized_phone);
-
-            if (! $unchanged) {
-                $fail('لتغيير رقم الهاتف استخدم زر "تغيير الرقم" وأكّده بالرمز الذي يصلك على واتساب.');
-            }
-        };
+        return PhoneUnchangedWhenLoginByPhone::locks($this->user());
     }
 
     public function attributes(): array

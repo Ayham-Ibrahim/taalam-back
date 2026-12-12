@@ -13,6 +13,8 @@ class MyReviewResource extends JsonResource
         return [
             'id' => $this->id,
             'class_session_id' => $this->class_session_id,
+            'session_number' => $this->whenLoaded('session', fn () => $this->session?->sequence_no),
+            'package_title' => $this->whenLoaded('session', fn () => $this->session?->booking?->package?->title ?? $this->session?->course?->title),
             'teacher_id' => $this->teacher_id,
             'teacher_name' => $this->whenLoaded('teacher', fn () => $this->teacher?->user?->name),
             'teacher_avatar' => $this->whenLoaded('teacher', fn () => $this->teacher?->user?->avatar_path),
