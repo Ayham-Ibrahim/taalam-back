@@ -27,7 +27,7 @@ class TeacherSearchController extends Controller
         $sort = $filters['sort'] ?? 'rating';
 
         $teachers = Teacher::query()
-            ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.city', 'teachers.qualification', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
+            ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.country_id', 'teachers.qualification', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
             ->where('status', 'verified')
             ->when($filters['teacher_type'] ?? null, function ($q, $type) {
                 if ($type !== 'training_center') {
@@ -109,6 +109,7 @@ class TeacherSearchController extends Controller
                 'subjects:id,name_ar',
                 'curricula:id,name_ar',
                 'languages:id,name_ar,code',
+                'country:id,name_ar,code',
             ])
             // ترتيب النتائج — "rating" هو الافتراضي (معروض بالواجهة دائماً كخيار
             // مُحدَّد مسبقاً). "students" يحتاج عدّ الطلاب الفريدين الحقيقيين (حجز
@@ -162,7 +163,7 @@ class TeacherSearchController extends Controller
             ->groupBy('teacher_id');
 
         $teachers = Teacher::query()
-            ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.city', 'teachers.qualification', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
+            ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.country_id', 'teachers.qualification', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
             ->where('teachers.status', 'verified')
             ->joinSub($subscriptionCounts, 'subs', 'subs.teacher_id', '=', 'teachers.id')
             ->with([
@@ -170,6 +171,7 @@ class TeacherSearchController extends Controller
                 'subjects:id,name_ar',
                 'curricula:id,name_ar',
                 'languages:id,name_ar,code',
+                'country:id,name_ar,code',
             ])
             ->orderByDesc('subs.student_count')
             ->orderByDesc('teachers.ranking_score')

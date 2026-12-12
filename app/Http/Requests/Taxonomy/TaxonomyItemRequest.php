@@ -67,6 +67,8 @@ class TaxonomyItemRequest extends FormRequest
             ],
             'countries' => [
                 'code' => ['required', 'string', 'max:10', Rule::unique('countries', 'code')->ignore($id)],
+                // رمز النداء الدولي — يُستخدَم بحقل اختيار رمز الدولة عند إدخال رقم الهاتف
+                'dial_code' => ['nullable', 'string', 'max:10', 'regex:/^\+[0-9]{1,4}$/'],
                 'name_ar' => ['required', 'string', 'max:100'],
                 'name_en' => ['nullable', 'string', 'max:100'],
                 'sort_order' => ['nullable', 'integer', 'min:0', 'max:10000'],

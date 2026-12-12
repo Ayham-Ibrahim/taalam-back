@@ -111,11 +111,17 @@ class ClassSessionResource extends JsonResource
             'can_request_makeup' => $this->canRequestMakeup($user, $isAdmin, $pendingRescheduleRequest),
             // لصاحب الجلسة: لماذا لا يظهر زر التعويض لجلسة غاب عنها (يُعرض مكان الزر)
             'makeup_note' => $this->when($isTeacher && ! $isAdmin, fn () => $this->makeupNote($user, $pendingRescheduleRequest)),
-            // مسار صفحة تقييم الجودة (/rate-session/{token}) لزر "نسخ رابط التقييم" — لصاحب
-            // الجلسة والأدمن فقط، بعد بدئها ودخول المعلم والطالب إليها (الرمز يُنشأ عند أول طلب له)
+            // مسار صفحة تقييم الجودة (/rate-session/{token}) — لزر "نسخ رابط التقييم" لدى المعلم،
+            // ولفتح صفحة التقييم مباشرة من "جلسات بانتظار تقييمك" لدى الطالب؛ بعد بدء الجلسة
+            // ودخول المعلم والطالب إليها فعلاً (الرمز يُنشأ عند أول طلب له)
             'quality_rating_path' => $this->when(
-                $isTeacher && \App\Services\SessionQualityRatingService::linkAvailable($this->resource),
+                ($isTeacher || $isStudent) && \App\Services\SessionQualityRatingService::linkAvailable($this->resource),
                 fn () => \App\Models\SessionQualityRating::frontendPath($this->resource->ensureQualityRatingToken()),
+            ),
+            // علامة "تم تقييم الجلسة" — من withExists بقائمة الطالب (ClassSessionController::index)
+            'quality_rated_by_me' => $this->when(
+                array_key_exists('quality_rated_by_me', $this->resource->getAttributes()),
+                fn () => (bool) $this->quality_rated_by_me,
             ),
             'join_url_teacher' => $isTeacher ? $this->join_url_teacher : null,
             // دخول الأدمن مشرفاً بلا أن يُحسب معلماً في تقرير BBB — بدل رابط المعلم

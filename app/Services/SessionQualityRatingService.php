@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\ClassSession;
+use App\Models\Review;
+use App\Models\SessionAttendee;
 use App\Models\SessionQualityRating;
 use App\Models\Student;
 use App\Notifications\SessionQualityRatingLinkSent;
@@ -27,7 +29,10 @@ class SessionQualityRatingService
      */
     private const MAX_REQUEST_DELAY_HOURS = 12;
 
-    public function __construct(private readonly NotificationService $notifications) {}
+    public function __construct(
+        private readonly NotificationService $notifications,
+        private readonly ConversationService $conversations,
+    ) {}
 
     /**
      * يُشغَّل كل دقيقة (SendSessionQualityRatingRequestsJob). جلسة بدأت ودخلها المعلم وطالب
@@ -50,6 +55,8 @@ class SessionQualityRatingService
                 'joinLogs' => fn ($q) => $q->where('role', 'student'),
                 'attendees' => fn ($a) => ClassSession::constrainToPaidAttendee($a),
                 'attendees.student.user',
+                'booking.package:id,title',
+                'course:id,title',
             ])
             ->chunkById(100, function ($sessions) use (&$sent) {
                 foreach ($sessions as $session) {
@@ -62,7 +69,8 @@ class SessionQualityRatingService
                     }
 
                     // الرمز يُنشأ قبل الإشعارات كي تحمل كلها نفس الرابط
-                    $session->ensureQualityRatingToken();
+                    $token = $session->ensureQualityRatingToken();
+                    $teacherUserId = $session->teacher?->user_id;
 
                     foreach ($newlyJoined as $attendee) {
                         // يُعلَّم أولاً (لا بعد الإرسال) — فشل بريد واحد لا يعيد الإرسال كل دقيقة
@@ -73,6 +81,15 @@ class SessionQualityRatingService
                         $studentUser = $attendee->student?->user;
                         if ($claimed && $studentUser && $this->sendSafely($studentUser, new SessionQualityRatingRequested($session), $session)) {
                             $sent++;
+
+                            if ($teacherUserId) {
+                                $this->conversations->postSystemMessageBetween(
+                                    $studentUser->id,
+                                    $teacherUserId,
+                                    $this->ratingRequestMessage($session),
+                                    ['event' => 'session_quality_rating_requested', 'class_session_id' => $session->id, 'token' => $token],
+                                );
+                            }
                         }
                     }
 
@@ -157,13 +174,46 @@ class SessionQualityRatingService
     {
         $this->assertCanRate($session, $student);
 
-        return SessionQualityRating::updateOrCreate(
+        $rating = SessionQualityRating::updateOrCreate(
             ['class_session_id' => $session->id, 'student_id' => $student->id],
             [
                 ...collect(SessionQualityRating::CRITERIA)->mapWithKeys(fn ($c) => [$c => (int) $data[$c]])->all(),
                 'comment' => $data['comment'] ?? null,
             ],
         );
+
+        $this->syncPublicReview($session, $student, $rating);
+
+        return $rating;
+    }
+
+    /**
+     * بطلب التيم ليدر: تقييم الجودة يُستخدَم أيضاً كتقييم علني إضافي بصرف النظر
+     * عن تقييم المعلم العام المباشر — بنفس متوسط المعايير الخمسة والتعليق. لا
+     * يكتب فوق تقييم موجود مسبقاً لنفس (الطالب، الجلسة) سواء كان يدوياً أو من
+     * تقييم جودة سابق — تعديل تقييم الجودة لاحقاً لا يُحدِّث تقييماً عاماً أُنشئ
+     * مسبقاً، فقط أول تقديم يُنشئه.
+     */
+    private function syncPublicReview(ClassSession $session, Student $student, SessionQualityRating $rating): void
+    {
+        if (Review::where('student_id', $student->id)->where('class_session_id', $session->id)->exists()) {
+            return;
+        }
+
+        $attendee = SessionAttendee::where('class_session_id', $session->id)->where('student_id', $student->id)->first();
+
+        $average = collect(SessionQualityRating::CRITERIA)->avg(fn ($criterion) => $rating->{$criterion});
+        $stars = max(1, min(5, (int) round($average)));
+
+        Review::create([
+            'student_id' => $student->id,
+            'teacher_id' => $session->teacher_id,
+            'class_session_id' => $session->id,
+            'booking_id' => $attendee?->booking_id,
+            'enrollment_id' => $attendee?->enrollment_id,
+            'rating' => $stars,
+            'comment' => $rating->comment,
+        ]);
     }
 
     /** متوسط المعايير الخمسة — أساس ترتيب "الأعلى/الأدنى جودة" */
@@ -264,6 +314,16 @@ class SessionQualityRatingService
                 'class_session' => ['يمكن تقييم الجلسة بعد بدئها فقط'],
             ]);
         }
+    }
+
+    /** نص رسالة النظام في محادثة الطالب والمعلم: اسم الباقة/الكورس ورقم الجلسة */
+    private function ratingRequestMessage(ClassSession $session): string
+    {
+        $title = $session->booking?->package?->title ?? $session->course?->title;
+
+        return $title !== null
+            ? "يرجى تقييم جودة الجلسة رقم {$session->sequence_no} ({$title})"
+            : "يرجى تقييم جودة الجلسة رقم {$session->sequence_no}";
     }
 
     private function sendSafely(mixed $notifiable, $notification, ClassSession $session): bool

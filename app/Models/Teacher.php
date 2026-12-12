@@ -43,6 +43,7 @@ class Teacher extends Model
         'website',
         'address',
         'city',
+        'country_id',
         'age_groups',
         'teaching_methods',
         'teaching_mode',
@@ -125,6 +126,11 @@ class Teacher extends Model
     public function verifier()
     {
         return $this->belongsTo(User::class, 'verified_by');
+    }
+
+    public function country()
+    {
+        return $this->belongsTo(Country::class);
     }
 
     public function subjects()

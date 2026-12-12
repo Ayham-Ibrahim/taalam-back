@@ -195,17 +195,23 @@ class TeacherService
         $majorIds = $data['major_ids'] ?? null;
         $name = $data['name'] ?? null;
         $email = $data['email'] ?? null;
+        $phone = array_key_exists('phone', $data) ? $data['phone'] : null;
+        $phoneProvided = array_key_exists('phone', $data);
 
-        unset($data['subject_ids'], $data['curriculum_ids'], $data['language_ids'], $data['major_ids'], $data['name'], $data['email']);
+        unset($data['subject_ids'], $data['curriculum_ids'], $data['language_ids'], $data['major_ids'], $data['name'], $data['email'], $data['phone']);
 
-        // name/email يعيشان على users لا teachers — Teacher::$fillable لا يتضمّنهما
-        // أصلاً، فمررهما عبر fill() كان سيُتجاهَل بصمت دون أي تحديث فعلي.
-        if ($name !== null || $email !== null) {
+        // name/email/phone يعيشون على users لا teachers — Teacher::$fillable لا يتضمّنهم
+        // أصلاً، فتمريرهم عبر fill() كان سيُتجاهَل بصمت دون أي تحديث فعلي.
+        if ($name !== null || $email !== null || $phoneProvided) {
             $teacher->loadMissing('user');
         }
 
         if ($name !== null && $name !== '') {
             $teacher->user->update(['name' => $name]);
+        }
+
+        if ($phoneProvided) {
+            $teacher->user->update(['phone' => $phone]);
         }
 
         // البريد حقل دخول حساس — يُعدَّل من الأدمن فقط (مضمون عبر UpdateTeacherProfileRequest)،

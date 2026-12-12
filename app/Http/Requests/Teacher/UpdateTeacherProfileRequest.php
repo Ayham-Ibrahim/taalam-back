@@ -34,6 +34,11 @@ class UpdateTeacherProfileRequest extends FormRequest
 
         return [
             'name' => ['nullable', 'string', 'max:150'],
+            // أرقام فقط (٧–٢٤ خانة) مع بادئة + اختيارية للرقم الدولي — نفس نمط UpdateMyProfileRequest
+            'phone' => [
+                'nullable', 'string', 'max:25', 'regex:/^\+?[0-9]{7,24}$/',
+                Rule::unique('users', 'phone')->ignore($this->route('teacher')->user_id),
+            ],
             'bio' => ['nullable', 'string', 'max:500'],
             'teaching_philosophy_quote' => ['nullable', 'string', 'max:200'],
             'teaching_philosophy_text' => ['nullable', 'string', 'max:600'],
@@ -61,6 +66,7 @@ class UpdateTeacherProfileRequest extends FormRequest
             'website' => ['nullable', 'string', 'url', 'max:255'],
             'address' => ['nullable', 'string', 'max:255'],
             'city' => ['nullable', 'string', 'max:80'],
+            'country_id' => ['nullable', 'integer', 'exists:countries,id'],
 
             'subject_ids' => ['nullable', 'array', 'max:30'],
             'subject_ids.*' => ['integer', 'exists:subjects,id'],
