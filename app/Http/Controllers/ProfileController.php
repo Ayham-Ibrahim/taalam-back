@@ -30,7 +30,14 @@ class ProfileController extends Controller
 
     public function updateProfile(UpdateMyProfileRequest $request)
     {
-        $user = $this->authService->updateProfile($request->user(), $request->validated());
+        $data = $request->validated();
+
+        // الرقم المقفل لا يُعاد حفظه ولو أُرسل بصيغة أخرى مكافئة
+        if ($request->lockedPhone()) {
+            unset($data['phone']);
+        }
+
+        $user = $this->authService->updateProfile($request->user(), $data);
 
         return $this->success(new UserResource($user), 'تم تحديث البيانات بنجاح');
     }

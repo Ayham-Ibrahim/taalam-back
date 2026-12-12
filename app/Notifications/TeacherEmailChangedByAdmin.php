@@ -17,7 +17,8 @@ class TeacherEmailChangedByAdmin extends Notification implements ShouldQueue
     use Queueable, TracksNotificationLog;
 
     public function __construct(
-        private readonly string $oldEmail,
+        // null: معلم سجّل برقمه بلا بريد وأضافه له الأدمن
+        private readonly ?string $oldEmail,
         private readonly string $newEmail,
     ) {}
 
@@ -28,11 +29,16 @@ class TeacherEmailChangedByAdmin extends Notification implements ShouldQueue
 
     public function toMail($notifiable): MailMessage
     {
-        return (new MailMessage)
+        $message = (new MailMessage)
             ->subject('Your Taalam Account Email Has Been Changed')
             ->greeting("Hello {$notifiable->name},")
-            ->line('An administrator has changed the login email for your Taalam account.')
-            ->line("**Previous email:** {$this->oldEmail}")
+            ->line('An administrator has changed the login email for your Taalam account.');
+
+        if ($this->oldEmail !== null) {
+            $message->line("**Previous email:** {$this->oldEmail}");
+        }
+
+        return $message
             ->line("**New email:** {$this->newEmail}")
             ->action('Log In to Taalam', frontend_url('/login'))
             ->line('If you did not expect this change, please contact our support team immediately.');

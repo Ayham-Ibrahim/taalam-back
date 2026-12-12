@@ -19,7 +19,8 @@ class AccountCreatedByAdmin extends Notification implements ShouldQueue
 
     public function __construct(
         private readonly string $role,
-        private readonly string $plainPassword,
+        // null: يدخل برقمه ورمز واتساب (PhoneOtpService::adminCreatedLoginPhone) — لا كلمة مرور تُرسل
+        private readonly ?string $plainPassword,
     ) {}
 
     public function via($notifiable): array
@@ -35,6 +36,16 @@ class AccountCreatedByAdmin extends Notification implements ShouldQueue
             'academic_support' => 'academic support',
             default => 'student',
         };
+
+        if ($this->plainPassword === null) {
+            return (new MailMessage)
+                ->subject('Your Taalam Account Has Been Created')
+                ->greeting("Hello {$notifiable->name},")
+                ->line("Our team has created a {$roleLabel} account for you on Taalam.")
+                ->line("**Phone number:** {$notifiable->phone}")
+                ->line('Log in with this phone number — we will send you a login code on WhatsApp.')
+                ->action('Log In to Taalam', frontend_url('/login'));
+        }
 
         return (new MailMessage)
             ->subject('Your Taalam Account Has Been Created')

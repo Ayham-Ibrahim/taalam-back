@@ -7,6 +7,7 @@ use App\Models\Booking;
 use App\Models\Enrollment;
 use App\Models\Payment;
 use App\Models\User;
+use App\Support\PhoneNormalizer;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -161,32 +162,12 @@ class MetaConversionsService
         }
 
         $email = strtolower(trim((string) $user->contactEmail()));
-        $phone = $this->normalizePhone($user->phone);
+        $phone = PhoneNormalizer::toInternational($user->phone);
 
         return array_filter([
             'em' => $email !== '' ? [hash('sha256', $email)] : null,
             'ph' => $phone ? [hash('sha256', $phone)] : null,
             'external_id' => [hash('sha256', (string) $user->id)],
         ]);
-    }
-
-    /** أرقام فقط مع رمز الدولة بلا + أو 00؛ الرقم المحلي (05xxxxxxxx) يُعتبر إماراتياً */
-    private function normalizePhone(?string $phone): ?string
-    {
-        $digits = preg_replace('/\D/', '', (string) $phone);
-
-        if ($digits === '') {
-            return null;
-        }
-
-        if (str_starts_with($digits, '00')) {
-            return substr($digits, 2);
-        }
-
-        if (str_starts_with($digits, '0')) {
-            return '971'.substr($digits, 1);
-        }
-
-        return $digits;
     }
 }

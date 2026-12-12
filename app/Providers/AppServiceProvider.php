@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Channels\WhatsAppChannel;
 use App\Listeners\UpdateNotificationLogStatus;
 use App\Models\Country;
 use App\Models\Course;
@@ -26,6 +27,7 @@ use Illuminate\Http\Request;
 use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -59,6 +61,9 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('view-finance-reports', fn (User $user) => $user->isFinance());
 
         Event::listen(NotificationSent::class, UpdateNotificationLogStatus::class);
+
+        // قناة 'whatsapp' بالاسم القصير — راجع WhatsAppChannel وSendsWhatsApp
+        Notification::extend('whatsapp', fn ($app) => $app->make(WhatsAppChannel::class));
 
         Package::observe(PackageObserver::class);
         Course::observe(CourseObserver::class);
@@ -111,6 +116,25 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perHour(5)->by('guest-otp-email:'.$email),
                 Limit::perHour(20)->by('guest-otp-ip:'.$request->ip()),
             ];
+        });
+
+        // رمز الدخول برقم الهاتف — حدود الإرسال الفعلية (مهلة إعادة الطلب، عدد الرموز لكل رقم وIP)
+        // في PhoneOtpService داخل قاعدة البيانات كي تبقى ولو عُطّل هذا؛ هنا حد سريع إضافي لكل IP
+        RateLimiter::for('phone-otp', function (Request $request) use ($apiRateLimitingEnabled) {
+            if (! $apiRateLimitingEnabled) {
+                return Limit::none();
+            }
+
+            return Limit::perMinute(5)->by('phone-otp:'.$request->ip());
+        });
+
+        // إدخال الرمز — التخمين محدود أصلاً بعدد المحاولات على كل رمز، وهذا حد إضافي لكل IP
+        RateLimiter::for('phone-login', function (Request $request) use ($apiRateLimitingEnabled) {
+            if (! $apiRateLimitingEnabled) {
+                return Limit::none();
+            }
+
+            return Limit::perMinute(10)->by('phone-login:'.$request->ip());
         });
 
         // الحجز بالرمز — تخمين الرمز محدود أصلاً بعدد المحاولات على كل رمز، وهذا حد إضافي لكل IP

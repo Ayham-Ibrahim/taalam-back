@@ -13,9 +13,10 @@ use Illuminate\Validation\ValidationException;
 /**
  * حسابات الإخوة: الطالب الأساسي حساب طبيعي تماماً، وكل أخ يضيفه حساب user +
  * student مستقل (primary_user_id = الأساسي) — فيبقى كل منطق الحجز/التعارض/الدفع/
- * الجلسات كما هو لأن لكل أخ student_id خاصاً. حساب الأخ بلا إيميل لكن بكلمة
- * مرور خاصة: يدخل ببريد الأساسي + كلمة مروره (AuthService::login)، أو بالتبديل
- * (switchTo) من داخل العائلة. لذا كلمات مرور العائلة يجب أن تختلف عن بعضها —
+ * الجلسات كما هو لأن لكل أخ student_id خاصاً. حساب الأخ بلا إيميل ولا رقم: متى
+ * فُعّل الدخول بالهاتف يختاره الداخل برقم الأساسي من حسابات العائلة بعد الرمز
+ * (PhoneAuthController::login) فلا كلمة مرور له؛ وإلا فبكلمة مرور خاصة يدخل بها مع
+ * بريد الأساسي (AuthService::login). وفي الحالتين بالتبديل (switchTo) من داخل العائلة. لذا كلمات مرور العائلة يجب أن تختلف عن بعضها —
  * كلمة المرور وحدها تحدد أي حساب يقصده الداخل.
  */
 class SiblingAccountService
@@ -24,7 +25,9 @@ class SiblingAccountService
 
     public function add(User $primary, array $data): User
     {
-        $this->ensurePasswordFreeInFamily($primary, $data['password'], exceptSelf: false);
+        if (filled($data['password'] ?? null)) {
+            $this->ensurePasswordFreeInFamily($primary, $data['password'], exceptSelf: false);
+        }
 
         return DB::transaction(function () use ($primary, $data) {
             // نفس الأسرة غالباً بنفس الموقع — يُورَث من الأساسي ما لم يُحدَّد للأخ
@@ -38,7 +41,8 @@ class SiblingAccountService
                 'gender' => $data['gender'] ?? null,
                 'role' => 'student',
                 'primary_user_id' => $primary->id,
-                'password' => $data['password'],
+                // بلا كلمة مرور متى دخلت العائلة برقم الهاتف — يُختار الأخ بعد رمز واتساب أو بالتبديل
+                'password' => $data['password'] ?? null,
                 'locale' => $primary->locale,
                 // نفس منطقة الأساسي — نفس الأسرة ونفس الجهاز غالباً، ومواعيد الجلسات تُحسب بها
                 'timezone' => $primary->timezone,

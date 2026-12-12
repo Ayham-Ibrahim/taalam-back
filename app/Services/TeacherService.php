@@ -18,6 +18,7 @@ use App\Notifications\PasswordResetByAdmin;
 use App\Notifications\TeacherEmailChangedByAdmin;
 use App\Notifications\TeacherInvited;
 use App\Notifications\TeacherVerificationReviewed;
+use App\Support\PhoneNormalizer;
 use App\Traits\LogsAuditEvents;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -82,13 +83,17 @@ class TeacherService
      */
     public function createByAdmin(array $data, User $admin, ?int $notificationDelaySeconds = null): Teacher
     {
-        return DB::transaction(function () use ($data, $admin, $notificationDelaySeconds) {
+        // الدخول بالهاتف (CreatesAccountByPhone): الرقم وحده بلا بريد ولا كلمة مرور. app() لا حقن:
+        // PhoneOtpService تعتمد على AuthService
+        $loginPhone = app(PhoneOtpService::class)->adminCreatedLoginPhone($data['phone'] ?? null);
+
+        return DB::transaction(function () use ($data, $admin, $notificationDelaySeconds, $loginPhone) {
             $user = User::create([
                 'name' => $data['name'],
-                'email' => $data['email'],
-                'phone' => $data['phone'] ?? null,
+                'email' => $data['email'] ?? null,
+                'phone' => $loginPhone ?? $data['phone'] ?? null,
                 'role' => 'teacher',
-                'password' => $data['password'],
+                'password' => $data['password'] ?? null,
                 'is_active' => true,
                 'timezone' => $data['timezone'] ?? 'Asia/Riyadh',
             ]);
@@ -101,7 +106,7 @@ class TeacherService
 
             $this->notifications->send(
                 $user,
-                new AccountCreatedByAdmin('teacher', $data['password']),
+                new AccountCreatedByAdmin('teacher', $loginPhone === null ? $data['password'] : null),
                 'teacher.account_created',
                 $notificationDelaySeconds,
             );
@@ -109,6 +114,7 @@ class TeacherService
             $this->audit('teacher.account_created', $teacher, [], [
                 'teacher_type' => $teacher->teacher_type,
                 'email' => $user->email,
+                'phone' => $user->phone,
             ]);
 
             return $teacher;
@@ -187,7 +193,8 @@ class TeacherService
         });
     }
 
-    public function updateProfile(Teacher $teacher, array $data): Teacher
+    /** $actor: من يعدّل — المعلم نفسه يضيف بريداً لحسابه الذي بلا بريد بلا تدقيق ولا إشعار "غيّره الأدمن" */
+    public function updateProfile(Teacher $teacher, array $data, ?User $actor = null): Teacher
     {
         $subjectIds = $data['subject_ids'] ?? null;
         $curriculumIds = $data['curriculum_ids'] ?? null;
@@ -195,14 +202,15 @@ class TeacherService
         $majorIds = $data['major_ids'] ?? null;
         $name = $data['name'] ?? null;
         $email = $data['email'] ?? null;
-        $phone = array_key_exists('phone', $data) ? $data['phone'] : null;
-        $phoneProvided = array_key_exists('phone', $data);
+        // مفتاح موجود بقيمة null = مسح الرقم (للأدمن فقط — UpdateTeacherProfileRequest)
+        $hasPhone = array_key_exists('phone', $data);
+        $phone = $data['phone'] ?? null;
 
         unset($data['subject_ids'], $data['curriculum_ids'], $data['language_ids'], $data['major_ids'], $data['name'], $data['email'], $data['phone']);
 
-        // name/email/phone يعيشون على users لا teachers — Teacher::$fillable لا يتضمّنهم
-        // أصلاً، فتمريرهم عبر fill() كان سيُتجاهَل بصمت دون أي تحديث فعلي.
-        if ($name !== null || $email !== null || $phoneProvided) {
+        // name/email/phone تعيش على users لا teachers — Teacher::$fillable لا يتضمّنها
+        // أصلاً، فمررها عبر fill() كان سيُتجاهَل بصمت دون أي تحديث فعلي.
+        if ($name !== null || $email !== null || $hasPhone) {
             $teacher->loadMissing('user');
         }
 
@@ -210,13 +218,29 @@ class TeacherService
             $teacher->user->update(['name' => $name]);
         }
 
-        if ($phoneProvided) {
+        // نفس الرقم بصيغة مكافئة ليس تغييراً — والمعلم لا يصل هنا برقم جديد متى كان وسيلة دخوله (PhoneUnchangedWhenLoginByPhone)
+        $samePhone = $phone !== null && $teacher->user->normalized_phone !== null
+            && PhoneNormalizer::toInternational($phone) === $teacher->user->normalized_phone;
+
+        if ($hasPhone && $phone !== $teacher->user->phone && ! $samePhone) {
+            $oldPhone = $teacher->user->phone;
             $teacher->user->update(['phone' => $phone]);
+
+            if ($actor?->isAdmin()) {
+                $this->audit('teacher.phone_updated_by_admin', $teacher, ['phone' => $oldPhone], ['phone' => $phone]);
+            }
+        }
+
+        $addsOwnEmail = $email !== null && $email !== '' && $teacher->user->email === null
+            && $actor !== null && $actor->id === $teacher->user_id;
+
+        if ($addsOwnEmail) {
+            $teacher->user->update(['email' => $email]);
         }
 
         // البريد حقل دخول حساس — يُعدَّل من الأدمن فقط (مضمون عبر UpdateTeacherProfileRequest)،
         // فيُسجَّل بسجل التدقيق كأي تعديل حساس آخر، بنفس قاعدة مسح الحقول القديمة: لا تغيير بصمت.
-        if ($email !== null && $email !== $teacher->user->email) {
+        elseif ($email !== null && $email !== '' && $email !== $teacher->user->email) {
             $oldEmail = $teacher->user->email;
             $teacher->user->update(['email' => $email]);
             $this->audit('teacher.email_updated_by_admin', $teacher, ['email' => $oldEmail], ['email' => $email]);

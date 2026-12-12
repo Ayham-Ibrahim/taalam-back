@@ -2,6 +2,9 @@
 
 namespace App\Http\Requests\Profile;
 
+use App\Rules\PhoneUnchangedWhenLoginByPhone;
+use App\Rules\UniquePhone;
+use App\Services\PhoneOtpService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -21,7 +24,11 @@ class UpdateMyProfileRequest extends FormRequest
 
         return [
             'name' => ['required', 'string', 'max:150'],
-            'phone' => [...$phoneFormat, Rule::unique('users', 'phone')->ignore($this->user()->id)],
+            'phone' => [...$phoneFormat, new UniquePhone($this->user()->id), new PhoneUnchangedWhenLoginByPhone($this->user())],
+            // طالب أو معلم سجّل برقمه بلا بريد يضيفه من ملفه مرة واحدة — تغيير بريد قائم ليس من هذا المسار
+            'email' => app(PhoneOtpService::class)->logsInByPhone($this->user()) && $this->user()->email === null && ! $this->user()->isSiblingAccount()
+                ? ['nullable', 'email', 'max:150', 'unique:users,email']
+                : ['exclude'],
             'whatsapp' => $phoneFormat,
             'gender' => ['nullable', Rule::in(['male', 'female'])],
             // اختيار المستخدم اليدوي للمنطقة الزمنية من الإعدادات
@@ -30,10 +37,17 @@ class UpdateMyProfileRequest extends FormRequest
         ];
     }
 
+    /** الرقم المقفل لا يتغير من هنا (PhoneUnchangedWhenLoginByPhone) */
+    public function lockedPhone(): bool
+    {
+        return PhoneUnchangedWhenLoginByPhone::locks($this->user());
+    }
+
     public function attributes(): array
     {
         return [
             'name' => 'الاسم',
+            'email' => 'البريد الإلكتروني',
             'phone' => 'رقم الهاتف',
             'whatsapp' => 'واتساب',
             'gender' => 'الجنس',
@@ -46,6 +60,9 @@ class UpdateMyProfileRequest extends FormRequest
         return [
             'phone.regex' => 'رقم الهاتف يجب أن يحتوي أرقامًا فقط (من ٧ إلى ٢٤ رقمًا)، ويمكن أن يبدأ بعلامة + للرقم الدولي.',
             'whatsapp.regex' => 'رقم الواتساب يجب أن يحتوي أرقامًا فقط (من ٧ إلى ٢٤ رقمًا)، ويمكن أن يبدأ بعلامة + للرقم الدولي.',
+            'email.email' => 'صيغة البريد الإلكتروني غير صحيحة.',
+            'email.max' => 'البريد الإلكتروني يجب ألا يتجاوز 150 حرفاً.',
+            'email.unique' => 'هذا البريد الإلكتروني مستخدم في حساب آخر — أدخل بريداً غيره أو اترك الحقل فارغاً.',
         ];
     }
 }

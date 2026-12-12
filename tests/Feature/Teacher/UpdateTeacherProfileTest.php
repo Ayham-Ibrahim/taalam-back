@@ -6,6 +6,7 @@ use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\TeacherEmailChangedByAdmin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
@@ -151,6 +152,67 @@ class UpdateTeacherProfileTest extends TestCase
 
         $response->assertStatus(200);
         $this->assertSame($originalEmail, $teacher->fresh()->user->email);
+    }
+
+    /** معلم سجّل برقمه بلا بريد يضيفه بنفسه اختيارياً — بلا إشعار "غيّره الأدمن" */
+    public function test_teacher_without_email_can_add_one(): void
+    {
+        Notification::fake();
+        $user = User::factory()->teacher()->create(['email' => null, 'phone' => '+971501234567']);
+        $teacher = Teacher::create(['user_id' => $user->id, 'teacher_type' => 'school']);
+        $token = $user->createToken('t')->plainTextToken;
+        User::factory()->create(['email' => 'taken@example.com']);
+
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['bio' => 'نبذة', 'email' => 'taken@example.com'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.email.0', 'هذا البريد الإلكتروني مستخدم في حساب آخر — أدخل بريداً غيره أو اترك الحقل فارغاً.');
+
+        // اختياري
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['bio' => 'نبذة'])->assertStatus(200);
+        $this->assertNull($user->fresh()->email);
+
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['bio' => 'نبذة', 'email' => 'teacher@example.com'])->assertStatus(200);
+        $this->assertSame('teacher@example.com', $user->fresh()->email);
+        Notification::assertNotSentTo($user, TeacherEmailChangedByAdmin::class);
+
+        // بعد إضافته لا يغيّره من هنا
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['email' => 'other@example.com'])->assertStatus(200);
+        $this->assertSame('teacher@example.com', $user->fresh()->email);
+    }
+
+    public function test_admin_can_fix_the_teacher_phone_and_teacher_cannot(): void
+    {
+        config(['auth.phone_login.driver' => 'log']);
+        [$teacher, $token] = $this->createTeacher();
+        $teacher->user->update(['phone' => '0201099035467']);
+        $adminToken = User::factory()->admin()->create()->createToken('t')->plainTextToken;
+        User::factory()->create(['phone' => '0501234567']);
+
+        $this->as($adminToken)->putJson("/api/teachers/{$teacher->id}", ['phone' => '+971501234567'])
+            ->assertStatus(422)->assertJsonValidationErrors('phone');
+
+        $this->as($adminToken)->putJson("/api/teachers/{$teacher->id}", ['phone' => '+201099035467'])->assertStatus(200);
+        $this->assertSame('201099035467', $teacher->user->fresh()->normalized_phone);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'teacher.phone_updated_by_admin']);
+
+        // الرقم وسيلة دخوله — يتغير برمز واتساب (me/phone) لا من هنا
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['phone' => '+201000000001'])
+            ->assertStatus(422)->assertJsonValidationErrors('phone');
+        $this->assertSame('+201099035467', $teacher->user->fresh()->phone);
+
+        // إعادة إرسال رقمه الحالي (ولو بصيغة مكافئة) مع بقية النموذج لا تُرفض ولا تُسجَّل تعديلاً
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['phone' => '201099035467', 'bio' => 'نبذة'])->assertStatus(200);
+        $this->assertSame('+201099035467', $teacher->user->fresh()->phone);
+        $this->assertSame(1, DB::table('audit_logs')->where('action', 'teacher.phone_updated_by_admin')->count());
+    }
+
+    public function test_teacher_can_change_the_phone_while_phone_login_is_off(): void
+    {
+        [$teacher, $token] = $this->createTeacher();
+
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['phone' => '+201000000001'])->assertStatus(200);
+        $this->assertSame('+201000000001', $teacher->user->fresh()->phone);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'teacher.phone_updated_by_admin']);
     }
 
     public function test_admin_cannot_set_a_duplicate_teacher_email(): void

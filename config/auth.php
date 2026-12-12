@@ -114,4 +114,13 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    | دخول الطالب والمعلم برقم هاتفه ورمز (OTP) — راجع PhoneOtpService. يعمل دائماً متى جهزت وسيلة
+    | الإرسال. driver: whatsapp (قالب Authentication معتمد في services.whatsapp.otp_template)
+    | أو log (يكتب الرمز في السجل — للتطوير فقط، مرفوض في production).
+    */
+    'phone_login' => [
+        'driver' => env('PHONE_OTP_DRIVER', 'whatsapp'),
+    ],
+
 ];

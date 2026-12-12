@@ -30,16 +30,18 @@ class AuthService
      */
     public function registerStudent(array $data): array
     {
+        $data = $this->verifyPhoneRegistration($data);
+
         return DB::transaction(function () use ($data) {
             [$user, $student] = $this->createOrUpgradeGuestStudent([
                 'name' => $data['name'],
-                'email' => $data['email'],
+                'email' => $data['email'] ?? null,
                 'phone' => $data['phone'] ?? null,
                 'whatsapp' => $data['whatsapp'] ?? null,
                 'gender' => $data['gender'] ?? null,
                 'role' => 'student',
                 'account_type' => User::ACCOUNT_REGULAR,
-                'password' => $data['password'],
+                'password' => $data['password'] ?? null,
                 'timezone' => $data['timezone'] ?? 'Asia/Riyadh',
                 ...LegalPage::acceptanceFor(LegalPage::STUDENT_POLICY),
             ], [
@@ -81,15 +83,17 @@ class AuthService
             ]);
         }
 
+        $data = $this->verifyPhoneRegistration($data);
+
         return DB::transaction(function () use ($campaign, $data) {
             [$user, $student] = $this->createOrUpgradeGuestStudent([
                 'name' => $data['name'],
-                'email' => $data['email'],
+                'email' => $data['email'] ?? null,
                 'phone' => $data['phone'],
                 'role' => 'student',
                 'account_type' => User::ACCOUNT_CAMPAIGN,
                 'campaign_id' => $campaign->id,
-                'password' => $data['password'],
+                'password' => $data['password'] ?? null,
                 'timezone' => $data['timezone'] ?? 'Asia/Riyadh',
                 ...LegalPage::acceptanceFor(LegalPage::STUDENT_POLICY),
             ], ['country_id' => $data['country_id'] ?? null, 'region_id' => $data['region_id'] ?? null]);
@@ -101,6 +105,22 @@ class AuthService
                 'token' => $user->createToken('api')->plainTextToken,
             ];
         });
+    }
+
+    /**
+     * التسجيل بالهاتف (RegistersStudentByPhone، وRegisterTeacherRequest): الطلب يحمل code بدل كلمة المرور — يُستهلك
+     * الرمز هنا خارج معاملة الإنشاء، ويُخزَّن الرقم بصيغته الدولية الموحّدة. app() لا حقن: PhoneOtpService
+     * نفسها تعتمد على AuthService.
+     */
+    private function verifyPhoneRegistration(array $data): array
+    {
+        if (! isset($data['code'])) {
+            return $data;
+        }
+
+        $data['phone'] = app(PhoneOtpService::class)->verifyRegisterCode($data['phone'], $data['code']);
+
+        return $data;
     }
 
     /** حساب الحملة يتحول لحساب طبيعي: يحجز كل الباقات، ويبقى حقه في باقة الحملة (campaign_id دائم) */
@@ -130,7 +150,8 @@ class AuthService
      */
     public function createOrUpgradeGuestStudent(array $userAttributes, array $studentAttributes): array
     {
-        $guest = User::where('email', $userAttributes['email'])
+        // التسجيل بالهاتف بلا بريد — لا حساب ظل يُطابَق (where('email', null) كانت ستصير whereNull)
+        $guest = $userAttributes['email'] === null ? null : User::where('email', $userAttributes['email'])
             ->where('account_type', User::ACCOUNT_GUEST)
             ->lockForUpdate()
             ->first();
@@ -167,13 +188,15 @@ class AuthService
      */
     public function registerTeacher(array $data): array
     {
+        $data = $this->verifyPhoneRegistration($data);
+
         return DB::transaction(function () use ($data) {
             $user = User::create([
                 'name' => $data['name'],
-                'email' => $data['email'],
+                'email' => $data['email'] ?? null,
                 'phone' => $data['phone'] ?? null,
                 'role' => 'teacher',
-                'password' => $data['password'],
+                'password' => $data['password'] ?? null,
                 'is_active' => true,
                 'timezone' => $data['timezone'] ?? 'Asia/Riyadh',
                 ...LegalPage::acceptanceFor(LegalPage::TEACHER_POLICY),
@@ -196,6 +219,27 @@ class AuthService
 
     public function login(string $email, string $password): array
     {
+        [$user, $account] = $this->verifyCredentials($email, $password);
+
+        // بعد التحقق من كلمة المرور لا قبله — كي لا تكشف الرسالة أن البريد لطالب أو معلم.
+        // app() لا حقن: PhoneOtpService نفسها تعتمد على AuthService
+        if (app(PhoneOtpService::class)->requiresPhoneLogin($user)) {
+            throw ValidationException::withMessages([
+                'email' => ['سجّل الدخول برقم هاتفك من صفحة تسجيل الدخول وأدخل الرمز الذي يصلك على واتساب'],
+            ]);
+        }
+
+        return $this->issueLogin($user, $account);
+    }
+
+    /**
+     * البريد وكلمة المرور فقط، بلا فحص حالة الحساب — مشتركة بين login وربط رقم بحساب قديم
+     * (PhoneOtpService::linkPhone).
+     *
+     * @return array{0: User, 1: User} [الحساب الذي يُدخَل إليه، الحساب صاحب البريد]
+     */
+    public function verifyCredentials(string $email, string $password): array
+    {
         $account = User::where('email', $email)->first();
         $user = $account ? $this->matchFamilyAccount($account, $password) : null;
 
@@ -205,10 +249,22 @@ class AuthService
             ]);
         }
 
+        return [$user, $account];
+    }
+
+    /**
+     * ما بعد إثبات الهوية — مشترك بين الدخول بالبريد وكلمة المرور والدخول بالهاتف ورمز واتساب
+     * (PhoneOtpService): فحوص الحساب المعطّل والمعلم المعلَّق ثم إصدار التوكن.
+     *
+     * @param  User  $account  الحساب الذي ثبتت به الهوية: الحساب الأساسي لأخ دخل ببريده
+     * @param  string  $field  الحقل الذي تُنسب له رسائل الرفض في الاستجابة
+     */
+    public function issueLogin(User $user, User $account, string $field = 'email'): array
+    {
         // حساب أخ يُمنع إن عُطّل هو أو الحساب الأساسي (كـ SiblingAccountService::switchTo)
         if (! $user->is_active || ($user->isSiblingAccount() && ! $account->is_active)) {
             throw ValidationException::withMessages([
-                'email' => ['هذا الحساب معطّل، يرجى التواصل مع الإدارة'],
+                $field => ['هذا الحساب معطّل، يرجى التواصل مع الإدارة'],
             ]);
         }
 
@@ -219,7 +275,7 @@ class AuthService
             if ($teacher?->status === 'suspended') {
                 $reason = $teacher->suspension_reason;
                 throw ValidationException::withMessages([
-                    'email' => [$reason ? "تم تعليق حسابك. السبب: {$reason}" : 'تم تعليق حسابك، يرجى التواصل مع الإدارة'],
+                    $field => [$reason ? "تم تعليق حسابك. السبب: {$reason}" : 'تم تعليق حسابك، يرجى التواصل مع الإدارة'],
                 ]);
             }
         }
@@ -324,6 +380,16 @@ class AuthService
             'whatsapp' => $data['whatsapp'] ?? null,
             'gender' => $data['gender'] ?? null,
         ];
+
+        // رقم الطالب المقفل (الدخول بالهاتف) يتغير فقط عبر PhoneOtpService — راجع ProfileController
+        if (! array_key_exists('phone', $data)) {
+            unset($updates['phone']);
+        }
+
+        // يصل فقط لطالب بلا بريد (UpdateMyProfileRequest) — فراغه لا يغيّر شيئاً
+        if (filled($data['email'] ?? null)) {
+            $updates['email'] = $data['email'];
+        }
 
         // اختيار يدوي صريح لتفعيل/تعطيل الاكتشاف التلقائي من الإعدادات
         if (array_key_exists('timezone_auto', $data) && $data['timezone_auto'] !== null) {

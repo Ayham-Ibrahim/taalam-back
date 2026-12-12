@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests\Auth;
 
+use App\Http\Requests\Auth\Concerns\RegistersStudentByPhone;
+use App\Rules\UniquePhone;
 use App\Support\StudentLocationRules;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -9,6 +11,8 @@ use Illuminate\Validation\Rules\Password;
 
 class RegisterStudentRequest extends FormRequest
 {
+    use RegistersStudentByPhone;
+
     public function authorize(): bool
     {
         return true;
@@ -16,11 +20,11 @@ class RegisterStudentRequest extends FormRequest
 
     public function rules(): array
     {
-        return [
+        return $this->withPhoneRegistration([
             'name' => ['required', 'string', 'max:150'],
             // حساب الظل (guest) لزائر حجز الجلسة المجانية لا يمنع التسجيل — يتحول هو نفسه (AuthService::createOrUpgradeGuestStudent)
             'email' => ['required', 'email', 'max:150', Rule::unique('users', 'email')->where(fn ($q) => $q->where('account_type', '!=', 'guest'))],
-            'phone' => ['nullable', 'string', 'max:25', 'unique:users,phone'],
+            'phone' => ['nullable', 'string', 'max:25', new UniquePhone],
             'whatsapp' => ['nullable', 'string', 'max:25'],
             'gender' => ['nullable', Rule::in(['male', 'female'])],
             'password' => ['required', 'confirmed', Password::defaults()],
@@ -49,7 +53,7 @@ class RegisterStudentRequest extends FormRequest
             'guardian_phone' => ['nullable', 'string', 'max:25'],
             // موافقة صريحة على سياسة الطالب (legal_pages: student-policy) — تُحفظ في users.policy_accepted_at
             'accept_policy' => ['accepted'],
-        ];
+        ]);
     }
 
     public function attributes(): array
@@ -59,6 +63,7 @@ class RegisterStudentRequest extends FormRequest
             'email' => 'البريد الإلكتروني',
             'phone' => 'رقم الهاتف',
             'password' => 'كلمة المرور',
+            'code' => 'رمز التحقق',
             'education_type' => 'نوع التعليم',
             'curriculum_id' => 'المنهج',
             'country_id' => 'الدولة',

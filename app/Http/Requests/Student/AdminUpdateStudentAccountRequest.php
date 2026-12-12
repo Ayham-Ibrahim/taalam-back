@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Student;
 
+use App\Rules\UniquePhone;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -20,10 +21,11 @@ class AdminUpdateStudentAccountRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:150'],
             // حساب الأخ بلا بريد — يدخل ببريد الأساسي (SiblingAccountService)، فلا يُعطى بريداً خاصاً
+            // طالب سجّل برقمه بلا بريد (RegistersStudentByPhone) — يبقى بلا بريد حتى يُضاف له، ومن له بريد لا يُمسح
             'email' => $user->primary_user_id
                 ? ['prohibited']
-                : ['required', 'email', 'max:150', Rule::unique('users', 'email')->ignore($user->id)],
-            'phone' => ['nullable', 'string', 'max:25', Rule::unique('users', 'phone')->ignore($user->id)],
+                : [$user->email === null ? 'nullable' : 'required', 'email', 'max:150', Rule::unique('users', 'email')->ignore($user->id)],
+            'phone' => ['nullable', 'string', 'max:25', new UniquePhone($user->id)],
         ];
     }
 

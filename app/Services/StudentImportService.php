@@ -12,6 +12,7 @@ use App\Models\University;
 use App\Models\User;
 use App\Rules\EmailHasMailExchangeRecord;
 use App\Rules\NotSpreadsheetFormula;
+use App\Rules\UniquePhone;
 use App\Support\RegionMatcher;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -169,7 +170,7 @@ class StudentImportService
         $validator = Validator::make($normalized, [
             'name' => ['required', 'string', 'max:150', new NotSpreadsheetFormula],
             'email' => ['required', 'email', 'max:150', 'unique:users,email', new EmailHasMailExchangeRecord],
-            'phone' => ['nullable', 'string', 'max:25', 'unique:users,phone'],
+            'phone' => ['nullable', 'string', 'max:25', new UniquePhone],
             'city' => ['nullable', 'string', 'max:100', new NotSpreadsheetFormula],
             'country' => ['nullable', 'string', 'max:100', new NotSpreadsheetFormula],
             'region' => ['nullable', 'string', 'max:100'],
