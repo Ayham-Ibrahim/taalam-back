@@ -28,6 +28,9 @@ class TeacherPackageResource extends JsonResource
             'capacity' => $this->capacity,
             'enrolled_count' => $this->enrolled_count,
             'sessions_count' => $this->sessions_count,
+            // باقة حرة: sessions_count حدها الأدنى، والطالب يختار عدده حتى max_sessions
+            'is_flexible' => (bool) $this->is_flexible,
+            'max_sessions' => $this->max_sessions,
             'teacher_price' => (float) $this->teacher_price,
             'student_price' => $this->student_price !== null ? (float) $this->student_price : null,
             // سعر ساعة جديد بانتظار موافقة الإدارة — teacher_price يبقى المعتمد حتى ذلك

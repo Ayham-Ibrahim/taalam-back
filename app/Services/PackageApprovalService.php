@@ -27,7 +27,8 @@ class PackageApprovalService
         $this->assertMarginInRange($marginPercent);
 
         // teacher_price دائماً سعر الساعة الواحدة (كل جلسة = ساعة واحدة) — السعر الكلي × sessions_count
-        $computed = $this->pricing->calculateStudentPrice((float) $package->teacher_price, $marginPercent, $package->sessions_count);
+        // (الحرة: سعر حدها الأدنى، والطالب يدفع سعر الجلسة × العدد الذي يختاره)
+        $computed = $this->pricing->calculatePackagePrice($package, (float) $package->teacher_price, $marginPercent);
 
         $old = $package->only(['status', 'platform_margin_percent', 'student_price', 'platform_revenue']);
 
@@ -86,7 +87,7 @@ class PackageApprovalService
         $marginPercent ??= (float) $package->platform_margin_percent;
         $this->assertMarginInRange($marginPercent);
 
-        $computed = $this->pricing->calculateStudentPrice((float) $package->pending_teacher_price, $marginPercent, $package->sessions_count);
+        $computed = $this->pricing->calculatePackagePrice($package, (float) $package->pending_teacher_price, $marginPercent);
 
         $old = $package->only(['teacher_price', 'platform_margin_percent', 'student_price', 'platform_revenue']);
 

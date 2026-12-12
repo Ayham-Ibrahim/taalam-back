@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Session;
 
+use App\Exports\ClassSessionsExport;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Session\CreateMakeupSessionRequest;
 use App\Http\Requests\Session\MarkSessionAttendanceRequest;
@@ -18,6 +19,7 @@ use App\Services\SessionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
+use Maatwebsite\Excel\Facades\Excel;
 
 class ClassSessionController extends Controller
 {
@@ -39,7 +41,40 @@ class ClassSessionController extends Controller
         // BookingController) كي يُخفيه فلتر visibleTo فوراً، لا بعد دقيقة.
         $this->bookingService->expireStalePendingPayments();
 
-        $sessions = ClassSession::query()
+        $sessions = $this->filteredQuery($request)
+            ->with(self::eagerLoad())
+            ->withStudentPaidAccess($request->user())
+            // has_makeup: زر "إنشاء جلسة تعويضية" لدى الأدمن، و"اقتراح موعد تعويضي" لطرفي الجلسة،
+            // يختفيان بعد إنشائها (تعويضية واحدة لكل جلسة) — ضمن نفس الاستعلام لا استعلام لكل جلسة
+            ->withExists('makeupSessions as has_makeup')
+            ->when($request->user()->isAdmin(), fn ($q) => $q->with([self::JOIN_LOGS_RELATION, 'attendanceReports', ...self::STUDENT_TIMEZONE_RELATIONS]))
+            // المعلم: هل دخل هو والطالب — يحدد ظهور زر "نسخ رابط التقييم" بالجدول. علَمان فقط (لا
+            // سجل الانضمام نفسه، فهو لصفحة التفاصيل)، محسوبان ضمن نفس الاستعلام لا استعلام لكل جلسة
+            ->when($request->user()->isTeacher(), fn ($q) => $q->withExists([
+                'joinLogs as teacher_joined' => fn ($j) => $j->where('role', 'teacher'),
+                'joinLogs as student_joined' => fn ($j) => $j->where('role', 'student'),
+            ]))
+            ->paginate($request->integer('per_page', 20));
+
+        // مبلغ مستحق المعلم من كل جلسة — للأدمن فقط، لصفحة الجلسات الحالية دفعة واحدة
+        if ($request->user()->isAdmin()) {
+            $payouts = $this->payoutService->sessionPayoutAmounts($sessions->getCollection());
+            $sessions->getCollection()->each(fn (ClassSession $session) => $session->setAttribute(
+                'payout_amount',
+                $payouts[$session->id] ?? null,
+            ));
+        }
+
+        return $this->paginate($sessions->through(fn (ClassSession $session) => new ClassSessionResource($session)));
+    }
+
+    /**
+     * فلاتر قائمة الجلسات وترتيبها — مصدر واحد للقائمة (index) وتصديرها (export)، كي يطابق
+     * الملف المصدَّر ما يعرضه الجدول بنفس الفلاتر حرفياً.
+     */
+    private function filteredQuery(Request $request)
+    {
+        return ClassSession::query()
             ->visibleTo($request->user())
             ->when($request->user()->isAdmin(), fn ($q) => $this->onlyPaidSessions($q))
             ->when($request->filled('status'), fn ($q) => $this->applyStatusFilter($q, $request->string('status')->value(), $request->user()))
@@ -64,18 +99,6 @@ class ClassSessionController extends Controller
             )
             ->when($request->filled('from'), fn ($q) => $q->where('scheduled_at', '>=', $request->date('from')))
             ->when($request->filled('to'), fn ($q) => $q->where('scheduled_at', '<=', $request->date('to')))
-            ->with(self::eagerLoad())
-            ->withStudentPaidAccess($request->user())
-            // has_makeup: زر "إنشاء جلسة تعويضية" لدى الأدمن، و"اقتراح موعد تعويضي" لطرفي الجلسة،
-            // يختفيان بعد إنشائها (تعويضية واحدة لكل جلسة) — ضمن نفس الاستعلام لا استعلام لكل جلسة
-            ->withExists('makeupSessions as has_makeup')
-            ->when($request->user()->isAdmin(), fn ($q) => $q->with([self::JOIN_LOGS_RELATION, 'attendanceReports', ...self::STUDENT_TIMEZONE_RELATIONS]))
-            // المعلم: هل دخل هو والطالب — يحدد ظهور زر "نسخ رابط التقييم" بالجدول. علَمان فقط (لا
-            // سجل الانضمام نفسه، فهو لصفحة التفاصيل)، محسوبان ضمن نفس الاستعلام لا استعلام لكل جلسة
-            ->when($request->user()->isTeacher(), fn ($q) => $q->withExists([
-                'joinLogs as teacher_joined' => fn ($j) => $j->where('role', 'teacher'),
-                'joinLogs as student_joined' => fn ($j) => $j->where('role', 'student'),
-            ]))
             // الافتراضي desc (الأحدث تاريخاً أولاً) يبقى كما كان لأي طرف آخر يعتمد
             // عليه ضمناً — sort=asc صريح (الأقرب موعداً أولاً) يطلبه استدعاء
             // "جلساتي" في لوحة الطالب تحديداً.
@@ -83,19 +106,27 @@ class ClassSessionController extends Controller
                 $request->string('sort', 'desc')->value() === 'asc',
                 fn ($q) => $q->orderBy('scheduled_at')->orderBy('id'),
                 fn ($q) => $q->orderByDesc('scheduled_at')->orderByDesc('id'),
-            )
-            ->paginate($request->integer('per_page', 20));
+            );
+    }
 
-        // مبلغ مستحق المعلم من كل جلسة — للأدمن فقط، لصفحة الجلسات الحالية دفعة واحدة
-        if ($request->user()->isAdmin()) {
-            $payouts = $this->payoutService->sessionPayoutAmounts($sessions->getCollection());
-            $sessions->getCollection()->each(fn (ClassSession $session) => $session->setAttribute(
-                'payout_amount',
-                $payouts[$session->id] ?? null,
-            ));
-        }
+    /**
+     * صفحة "الجلسات" لدى الأدمن كملف Excel بنفس فلاترها (اليوم/المعلم/الحالة/الترتيب) — بلا ترقيم
+     * صفحات، ومعها الحضور ومستحق المعلم كما في الجدول.
+     */
+    public function export(Request $request)
+    {
+        abort_unless($request->user()->isAdmin(), 403);
 
-        return $this->paginate($sessions->through(fn (ClassSession $session) => new ClassSessionResource($session)));
+        $this->bookingService->expireStalePendingPayments();
+
+        $sessions = $this->filteredQuery($request)
+            ->with([...self::eagerLoad(), self::JOIN_LOGS_RELATION, ...self::STUDENT_TIMEZONE_RELATIONS])
+            ->get();
+
+        return Excel::download(
+            new ClassSessionsExport($sessions, $this->payoutService->sessionPayoutAmounts($sessions)),
+            'sessions.xlsx',
+        );
     }
 
     public function show(ClassSession $session)

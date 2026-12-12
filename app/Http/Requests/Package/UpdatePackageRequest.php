@@ -45,6 +45,10 @@ class UpdatePackageRequest extends FormRequest
             'session_format' => ['required', Rule::in(['individual', 'group'])],
             'capacity' => ['required', 'integer', 'min:1', 'max:100', new CapacityMatchesFormat],
             'sessions_count' => ['required', 'integer', 'min:1', 'max:200'],
+            // باقة حرة (الفردية فقط — PackageService::applyFlexibleValues): sessions_count حدها الأدنى
+            // وmax_sessions حدها الأعلى، والطالب يختار عدده بينهما
+            'is_flexible' => ['sometimes', 'boolean'],
+            'max_sessions' => ['nullable', 'required_if_accepted:is_flexible', 'integer', 'min:1', 'max:200'],
             'teacher_price' => ['required', 'numeric', 'min:0.01', 'max:100000'],
             'currency' => ['nullable', 'string', 'size:3'],
             'discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
@@ -83,6 +87,11 @@ class UpdatePackageRequest extends FormRequest
             'sessions_count.integer' => 'عدد الجلسات يجب أن يكون رقماً صحيحاً',
             'sessions_count.min' => 'عدد الجلسات يجب ألا يقل عن 1',
             'sessions_count.max' => 'عدد الجلسات يجب ألا يتجاوز 200',
+            'is_flexible.boolean' => 'قيمة الباقة الحرة غير صالحة',
+            'max_sessions.required_if_accepted' => 'يرجى تحديد الحد الأعلى لعدد الجلسات في الباقة الحرة',
+            'max_sessions.integer' => 'الحد الأعلى للجلسات يجب أن يكون رقماً صحيحاً',
+            'max_sessions.min' => 'الحد الأعلى للجلسات يجب ألا يقل عن 1',
+            'max_sessions.max' => 'الحد الأعلى للجلسات يجب ألا يتجاوز 200',
             'teacher_price.required' => 'يرجى تحديد سعر الساعة',
             'teacher_price.numeric' => 'سعر الساعة يجب أن يكون رقماً',
             'teacher_price.min' => 'سعر الساعة يجب ألا يقل عن 0.01',

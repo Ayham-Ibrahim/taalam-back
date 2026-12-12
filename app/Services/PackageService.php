@@ -103,7 +103,7 @@ class PackageService
             ]);
         }
 
-        $data = $this->applyTrialPackageValues($data, false);
+        $data = $this->applyFlexibleValues($this->applyTrialPackageValues($data, false), $teacher);
 
         $curriculumIds = $data['curriculum_ids'] ?? [];
         $stageIds = $data['stage_ids'] ?? [];
@@ -145,7 +145,7 @@ class PackageService
             ]);
         }
 
-        $data = $this->applyTrialPackageValues($data, $package->is_trial);
+        $data = $this->applyFlexibleValues($this->applyTrialPackageValues($data, $package->is_trial), $package->teacher, $package);
 
         $curriculumIds = $data['curriculum_ids'] ?? null;
         $stageIds = $data['stage_ids'] ?? null;
@@ -189,6 +189,7 @@ class PackageService
      *   الجماعية جلساتها مشتركة بين كل المنضمين وتتولّد من جدولها عند أول انضمام
      *   (BookingService::sessionsFor) — فلا يتغير عددها إلا قبل أي حجز، ومع تواريخ جديدة
      *   بعدد الجلسات الجديد.
+     * - الحرة: عدد الجلسات حدها الأدنى (بنفس قاعدة العدد أعلاه)، وحدها الأعلى (max_sessions) فوراً.
      * - المجانية: جلسة واحدة بسعر صفر دائماً، فالعنوان والوصف فقط.
      */
     public function updateApproved(Package $package, array $data, User $user): Package
@@ -203,6 +204,21 @@ class PackageService
             && round((float) $data['teacher_price'], 2) !== round((float) ($package->pending_teacher_price ?? $package->teacher_price), 2);
         $countChanged = array_key_exists('sessions_count', $data)
             && (int) $data['sessions_count'] !== $package->sessions_count;
+        $maxChanged = array_key_exists('max_sessions', $data)
+            && (int) $data['max_sessions'] !== $package->max_sessions;
+
+        if ($maxChanged && ! $package->isFlexible()) {
+            throw ValidationException::withMessages([
+                'max_sessions' => ['الحد الأعلى للجلسات خاص بالباقة الحرة'],
+            ]);
+        }
+
+        if ($package->isFlexible() && ($countChanged || $maxChanged)) {
+            $this->assertFlexibleRange(
+                (int) ($data['sessions_count'] ?? $package->sessions_count),
+                (int) ($data['max_sessions'] ?? $package->max_sessions),
+            );
+        }
 
         if ($package->is_trial && ($priceChanged || $countChanged)) {
             throw ValidationException::withMessages([
@@ -224,17 +240,22 @@ class PackageService
             }
         }
 
-        return DB::transaction(function () use ($package, $data, $user, $priceChanged, $countChanged) {
-            $old = $package->only(['title', 'description', 'sessions_count', 'student_price', 'platform_revenue', 'pending_teacher_price']);
+        return DB::transaction(function () use ($package, $data, $user, $priceChanged, $countChanged, $maxChanged) {
+            $old = $package->only(['title', 'description', 'sessions_count', 'max_sessions', 'student_price', 'platform_revenue', 'pending_teacher_price']);
 
             $package->fill(array_intersect_key($data, array_flip(['title', 'description'])));
 
+            // الحد الأعلى للحرة لا يمس السعر (سعر الجلسة ثابت) — فوراً كالعنوان
+            if ($maxChanged) {
+                $package->max_sessions = (int) $data['max_sessions'];
+            }
+
             if ($countChanged) {
                 $package->sessions_count = (int) $data['sessions_count'];
-                $computed = $this->pricing->calculateStudentPrice(
+                $computed = $this->pricing->calculatePackagePrice(
+                    $package,
                     (float) $package->teacher_price,
                     (float) $package->platform_margin_percent,
-                    $package->sessions_count,
                 );
                 $package->student_price = $computed['student_price'];
                 $package->platform_revenue = $computed['platform_revenue'];
@@ -278,6 +299,7 @@ class PackageService
         return array_merge($data, [
             'is_trial' => true,
             'session_format' => 'individual',
+            'is_flexible' => false,
             'capacity' => 1,
             'sessions_count' => 1,
             'teacher_price' => 0,
@@ -287,6 +309,75 @@ class PackageService
             'curriculum_ids' => [],
             'stage_ids' => [],
         ]);
+    }
+
+    /**
+     * الباقة الحرة فردية وغير مجانية فقط: sessions_count حدها الأدنى وmax_sessions حدها الأعلى،
+     * وكلاهما يحدده المعلم. غيرها لا حد أعلى لها — تحويل مسودة حرة إلى ثابتة أو جماعية يمسحه.
+     */
+    private function applyFlexibleValues(array $data, Teacher $teacher, ?Package $current = null): array
+    {
+        $flexible = (bool) ($data['is_flexible'] ?? $current?->is_flexible ?? false)
+            && ($data['session_format'] ?? $current?->session_format) === 'individual'
+            && ! ($data['is_trial'] ?? $current?->is_trial ?? false);
+
+        if (! $flexible) {
+            return array_merge($data, ['is_flexible' => false, 'max_sessions' => null]);
+        }
+
+        // التحويل إلى حرة فقط يستهلك من السقف — مسودة حرة أصلاً تبقى كما هي ولو خُفّض السقف بعدها
+        if (! $current?->is_flexible) {
+            $this->assertFlexibleQuota($teacher);
+        }
+
+        $min = (int) ($data['sessions_count'] ?? $current?->sessions_count);
+        $max = (int) ($data['max_sessions'] ?? $current?->max_sessions);
+        $this->assertFlexibleRange($min, $max);
+
+        return array_merge($data, ['is_flexible' => true, 'max_sessions' => $max]);
+    }
+
+    /** حالات تُحسب من سقف الباقات الحرة — المرفوضة لا تُعدَّل بعد رفضها، والمؤرشفة انتهت */
+    private const FLEXIBLE_QUOTA_STATUSES = ['draft', 'pending_approval', 'active', 'full', 'disabled'];
+
+    /**
+     * سقف الأدمن لعدد باقات المعلم الحرة (max_flexible_packages_per_teacher) وما استُهلك منه —
+     * تعرضه الواجهة للمعلم مسبقاً، ويفرضه assertFlexibleQuota. صفر يمنعها كلياً.
+     *
+     * @return array{limit: int, used: int, remaining: int}
+     */
+    public function flexibleQuota(Teacher $teacher): array
+    {
+        $limit = max(0, (int) $this->settings->get('max_flexible_packages_per_teacher', 1));
+
+        $used = $teacher->packages()
+            ->where('is_flexible', true)
+            ->whereIn('status', self::FLEXIBLE_QUOTA_STATUSES)
+            ->count();
+
+        return ['limit' => $limit, 'used' => $used, 'remaining' => max(0, $limit - $used)];
+    }
+
+    private function assertFlexibleQuota(Teacher $teacher): void
+    {
+        ['limit' => $limit, 'remaining' => $remaining] = $this->flexibleQuota($teacher);
+
+        if ($remaining === 0) {
+            throw ValidationException::withMessages([
+                'is_flexible' => [$limit === 0
+                    ? 'الباقات الحرة غير متاحة حالياً'
+                    : "وصلت للحد الأقصى من الباقات الحرة ({$limit}) — احذف أو أرشف باقة حرة أو حوّلها لباقة ثابتة لإضافة غيرها"],
+            ]);
+        }
+    }
+
+    private function assertFlexibleRange(int $min, int $max): void
+    {
+        if ($max < $min) {
+            throw ValidationException::withMessages([
+                'max_sessions' => ['الحد الأعلى للجلسات يجب ألا يقل عن الحد الأدنى'],
+            ]);
+        }
     }
 
     /**

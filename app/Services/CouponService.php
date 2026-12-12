@@ -106,9 +106,14 @@ class CouponService
      * على max_redemptions). عند نجاحها تزيد redeemed_count فوراً؛ إن ألغي
      * الحجز/انتهت مهلته لاحقاً بلا دفع، BookingService يستدعي release() لإعادتها.
      *
+     * $price: سعر الحجز الفعلي (الباقة الحرة بعدد جلسات اختاره الطالب — BookingService::priceFor)
+     * — بلاه سعر الباقة المعتمد. الخصم الثابت مفروض ≤ حصة المنصة في سعر الحد الأدنى، فلا يتجاوزها
+     * بعدد أكبر.
+     *
+     * @param  array{student_price: float, platform_revenue: float}|null  $price
      * @return array{coupon: Coupon, discountAmount: float, teacherAmount: float, platformAmount: float, amountPaid: float}
      */
-    public function validateAndReserve(string $code, Package $package): array
+    public function validateAndReserve(string $code, Package $package, ?array $price = null): array
     {
         // باقة الحملة مخفضة أصلاً ومبلغها كله للمنصة — لا كوبونات عليها
         if ($package->isCampaign()) {
@@ -132,18 +137,21 @@ class CouponService
 
         $coupon->increment('redeemed_count');
 
-        $teacherAmount = round($package->student_price - $package->platform_revenue, 2);
+        $studentPrice = (float) ($price['student_price'] ?? $package->student_price);
+        $platformRevenue = (float) ($price['platform_revenue'] ?? $package->platform_revenue);
+
+        $teacherAmount = round($studentPrice - $platformRevenue, 2);
         $discountAmount = $coupon->isPercent()
-            ? round((float) $package->student_price * (float) $coupon->discount_value / 100, 2)
+            ? round($studentPrice * (float) $coupon->discount_value / 100, 2)
             : round((float) $coupon->discount_value, 2);
         // كوبون متعدد الباقات: هامش باقة مشمولة قد يتغيّر بعد إنشاء الكوبون (إعادة اعتماد) —
         // الخصم لا يتجاوز حصة المنصة أبداً كي لا يمس مستحق المعلم
         if ($coupon->isMultiPackage()) {
-            $discountAmount = min($discountAmount, round((float) $package->platform_revenue, 2));
+            $discountAmount = min($discountAmount, round($platformRevenue, 2));
         }
         // مضمونة ≥ 0 لأن الخصم (نسبةً أو مبلغاً) لا يتجاوز platform_revenue دائماً
         // (مفروض وقت إنشاء/تعديل الكوبون — راجع CreateCouponRequest/UpdateCouponRequest)
-        $platformAmount = max(0, round($package->platform_revenue - $discountAmount, 2));
+        $platformAmount = max(0, round($platformRevenue - $discountAmount, 2));
 
         return [
             'coupon' => $coupon,

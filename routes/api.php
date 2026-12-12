@@ -247,6 +247,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('packages', [PackageController::class, 'index']);
     Route::post('packages', [PackageController::class, 'store']);
     Route::post('packages/apply-availability', [PackageController::class, 'applyAvailabilityToAll']);
+    Route::get('packages/flexible-quota', [PackageController::class, 'flexibleQuota']); // قبل packages/{package}
     Route::get('packages/{package}', [PackageController::class, 'show']);
     Route::put('packages/{package}', [PackageController::class, 'update']);
     Route::put('packages/{package}/schedules', [PackageController::class, 'updateSchedules']);
@@ -345,6 +346,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // كل ما ينتظر تصرّف الطالب/المعلم (طلبات بانتظار رده + جلسات قابلة للتعويض) — للوحته
     Route::get('my-pending-actions', [PendingActionsController::class, 'index']);
     Route::get('class-sessions', [ClassSessionController::class, 'index']);
+    Route::get('class-sessions/export', [ClassSessionController::class, 'export']); // قبل class-sessions/{session}
     Route::get('class-sessions/{session}', [ClassSessionController::class, 'show']);
     Route::get('class-sessions/{session}/join', [ClassSessionController::class, 'join']);
     // مرفقات الجلسة: تبادل الملفات بين المعلم والطالب مباشرة (بلا موظف وسيط)

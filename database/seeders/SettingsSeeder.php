@@ -283,6 +283,14 @@ class SettingsSeeder extends Seeder
                 'group' => 'packages',
                 'label_ar' => 'التنبيه عند تبقي عدد جلسات',
             ],
+            [
+                'key' => 'max_flexible_packages_per_teacher',
+                'value' => '1',
+                'type' => 'integer',
+                'group' => 'packages',
+                'label_ar' => 'أقصى عدد باقات حرة للمعلم',
+                'description' => 'عدد الباقات الحرة (يختار الطالب فيها عدد جلساته) التي يستطيع المعلم إنشاءها — تُحسب المسودات وقيد المراجعة والمعتمدة، لا المرفوضة ولا المؤرشفة. صفر: لا باقات حرة',
+            ],
 
             // ═══════ الحسابات ═══════
             [

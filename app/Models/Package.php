@@ -33,11 +33,13 @@ class Package extends Model
         'description',
         'subject_id',
         'session_format',
+        'is_flexible',
         'is_trial',
         'audience',
         'capacity',
         'enrolled_count',
         'sessions_count',
+        'max_sessions',
         'session_duration_min',
         'validity_days',
         'teacher_price',
@@ -61,6 +63,8 @@ class Package extends Model
     {
         return [
             'is_trial' => 'boolean',
+            'is_flexible' => 'boolean',
+            'max_sessions' => 'integer',
             'teacher_price' => 'decimal:2',
             'platform_margin_percent' => 'decimal:2',
             'student_price' => 'decimal:2',
@@ -117,6 +121,19 @@ class Package extends Model
     public function isIndividual(): bool
     {
         return $this->session_format === 'individual';
+    }
+
+    /** باقة حرة: الطالب يختار عدد جلساته بين sessions_count (الأدنى) وmax_sessions (الأعلى) */
+    public function isFlexible(): bool
+    {
+        return $this->is_flexible && $this->isIndividual();
+    }
+
+    public function allowsSessionsCount(int $count): bool
+    {
+        return $this->isFlexible()
+            ? $count >= $this->sessions_count && $count <= $this->max_sessions
+            : $count === $this->sessions_count;
     }
 
     public function isCampaign(): bool
