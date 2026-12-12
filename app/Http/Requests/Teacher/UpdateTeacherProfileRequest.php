@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Teacher;
 
+use App\Rules\UniquePhone;
 use App\Rules\ValidYoutubeVideo;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -80,7 +81,24 @@ class UpdateTeacherProfileRequest extends FormRequest
                     'sometimes', 'string', 'email', 'max:150',
                     Rule::unique('users', 'email')->ignore($this->route('teacher')->user_id),
                 ],
-            ] : []),
+                // الرقم وسيلة دخول المعلم متى فُعّل الدخول بالهاتف — تصحيحه للأدمن (UniquePhone يقارن الصيغة الموحّدة)
+                'phone' => ['sometimes', 'nullable', 'string', 'max:25', 'regex:/^\+?\d{7,24}$/', new UniquePhone($this->route('teacher')->user_id)],
+            ] : [
+                // استثناء وحيد: معلم سجّل برقمه بلا بريد يضيفه اختيارياً لتصله الإشعارات — تغيير بريد قائم للأدمن فقط
+                'email' => $this->route('teacher')->user?->email === null
+                    ? ['nullable', 'string', 'email', 'max:150', 'unique:users,email']
+                    : ['exclude'],
+            ]),
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'email.email' => 'صيغة البريد الإلكتروني غير صحيحة.',
+            'email.max' => 'البريد الإلكتروني يجب ألا يتجاوز 150 حرفاً.',
+            'email.unique' => 'هذا البريد الإلكتروني مستخدم في حساب آخر — أدخل بريداً غيره أو اترك الحقل فارغاً.',
+            'phone.regex' => 'رقم الهاتف يجب أن يحتوي أرقامًا فقط (من 7 إلى 24 رقمًا)، ويمكن أن يبدأ بعلامة + للرقم الدولي.',
         ];
     }
 }

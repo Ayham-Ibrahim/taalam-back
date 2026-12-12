@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\AcademicSupporter;
 
+use App\Rules\UniquePhone;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -22,6 +23,31 @@ class UpdateAcademicSupporterProfileRequest extends FormRequest
             'subject_ids.*' => ['integer', 'exists:subjects,id'],
             'language_ids' => ['nullable', 'array', 'max:20'],
             'language_ids.*' => ['integer', 'exists:languages,id'],
+
+            // بريد الدخول ورقمه للأدمن حصراً — لا يظهران بـ validated() لغير الأدمن، فلا يغيّرهما الداعم من هنا
+            ...($this->user()->isAdmin() ? $this->accountRules() : []),
+        ];
+    }
+
+    private function accountRules(): array
+    {
+        $user = $this->route('academicSupporter')->user;
+
+        return [
+            // من سجّل برقمه بلا بريد يبقى بلا بريد حتى يُضاف له، ومن له بريد لا يُمسح
+            'email' => ['sometimes', $user?->email === null ? 'nullable' : 'required', 'string', 'email', 'max:150', Rule::unique('users', 'email')->ignore($user?->id)],
+            'phone' => ['sometimes', 'nullable', 'string', 'max:25', 'regex:/^\+?\d{7,24}$/', new UniquePhone($user?->id)],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'email.required' => 'البريد الإلكتروني مطلوب.',
+            'email.email' => 'صيغة البريد الإلكتروني غير صحيحة.',
+            'email.max' => 'البريد الإلكتروني يجب ألا يتجاوز 150 حرفاً.',
+            'email.unique' => 'هذا البريد الإلكتروني مستخدم في حساب آخر.',
+            'phone.regex' => 'رقم الهاتف يجب أن يحتوي أرقامًا فقط (من 7 إلى 24 رقمًا)، ويمكن أن يبدأ بعلامة + للرقم الدولي.',
         ];
     }
 }

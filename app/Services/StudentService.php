@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Notifications\AccountCreatedByAdmin;
 use App\Notifications\PasswordResetByAdmin;
 use App\Traits\LogsAuditEvents;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 
 class StudentService
@@ -25,13 +26,17 @@ class StudentService
      */
     public function createByAdmin(array $data, User $admin, ?int $notificationDelaySeconds = null): Student
     {
-        return DB::transaction(function () use ($data, $admin, $notificationDelaySeconds) {
+        // الدخول بالهاتف (CreatesAccountByPhone): الرقم وحده بلا بريد ولا كلمة مرور. app() لا حقن:
+        // PhoneOtpService تعتمد على AuthService
+        $loginPhone = app(PhoneOtpService::class)->adminCreatedLoginPhone($data['phone'] ?? null);
+
+        return DB::transaction(function () use ($data, $admin, $notificationDelaySeconds, $loginPhone) {
             $user = User::create([
                 'name' => $data['name'],
-                'email' => $data['email'],
-                'phone' => $data['phone'] ?? null,
+                'email' => $data['email'] ?? null,
+                'phone' => $loginPhone ?? $data['phone'] ?? null,
                 'role' => 'student',
-                'password' => $data['password'],
+                'password' => $data['password'] ?? null,
                 'is_active' => true,
                 'timezone' => $data['timezone'] ?? 'Asia/Riyadh',
             ]);
@@ -45,12 +50,12 @@ class StudentService
 
             $this->notifications->send(
                 $user,
-                new AccountCreatedByAdmin('student', $data['password']),
+                new AccountCreatedByAdmin('student', $loginPhone === null ? $data['password'] : null),
                 'student.account_created',
                 $notificationDelaySeconds,
             );
 
-            $this->audit('student.account_created', $student, [], ['email' => $user->email]);
+            $this->audit('student.account_created', $student, [], ['email' => $user->email, 'phone' => $user->phone]);
 
             return $student;
         });
@@ -59,8 +64,17 @@ class StudentService
     /** يملأ الطالب بياناته الأكاديمية بنفسه بعد أول دخول — نفس حقول التسجيل الذاتي (RegisterStudentRequest) */
     public function completeProfile(Student $student, array $data): Student
     {
-        $student->fill($data);
-        $student->save();
+        // البريد على حساب المستخدم لا الطالب — يصل فقط لمن سجّل برقمه بلا بريد (UpdateStudentProfileRequest)
+        $email = Arr::pull($data, 'email');
+
+        DB::transaction(function () use ($student, $data, $email) {
+            $student->fill($data);
+            $student->save();
+
+            if (filled($email)) {
+                $student->user->forceFill(['email' => $email])->save();
+            }
+        });
 
         return $student->fresh();
     }

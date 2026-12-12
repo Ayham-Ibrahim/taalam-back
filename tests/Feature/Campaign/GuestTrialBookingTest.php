@@ -137,6 +137,25 @@ class GuestTrialBookingTest extends TestCase
         $service->requestIndividualBooking($sibling, $package, [['date' => $day->copy()->addWeek()->toDateString(), 'start_time' => '10:00']]);
     }
 
+    /** من سجّل برقمه بلا بريد — الحد على الحساب نفسه وإلا تكررت الجلسة المجانية بلا نهاية */
+    public function test_a_student_without_email_cannot_take_a_second_trial_with_the_same_teacher(): void
+    {
+        [$teacher, $package, $day] = $this->trialSetup();
+        $user = User::factory()->student()->create(['email' => null, 'phone' => '+971501234567', 'timezone' => 'UTC']);
+        $student = Student::create(['user_id' => $user->id, 'education_type' => 'school']);
+        $service = app(BookingService::class);
+
+        $service->requestIndividualBooking($student, $package, [['date' => $day->toDateString(), 'start_time' => '10:00']]);
+        $this->assertTrue($service->trialUsedByStudent($student, $teacher->id));
+
+        // ولا لأخيه — الحق للعائلة كما مع البريد
+        $siblingUser = User::create(['name' => 'أخ', 'email' => null, 'role' => 'student', 'primary_user_id' => $user->id]);
+        $this->assertTrue($service->trialUsedByStudent(Student::create(['user_id' => $siblingUser->id]), $teacher->id));
+
+        $this->expectException(ValidationException::class);
+        $service->requestIndividualBooking($student, $package, [['date' => $day->copy()->addWeek()->toDateString(), 'start_time' => '10:00']]);
+    }
+
     /** طلب قديم بانتظار الموافقة (قبل الحجز الفوري) رفضه المعلم */
     public function test_a_rejected_legacy_trial_request_does_not_consume_the_right(): void
     {

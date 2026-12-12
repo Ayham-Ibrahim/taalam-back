@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\ReasonedValidationException;
 use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
@@ -38,11 +39,13 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->render(function (ValidationException $e, $request) {
             if ($request->is('api/*') || $request->expectsJson()) {
-                return response()->json([
+                return response()->json(array_filter([
                     'status' => 'error',
                     'message' => 'حدث خطأ في التحقق من صحة البيانات',
                     'errors' => $e->errors(),
-                ], 422);
+                    // سبب ثابت يبني عليه الفرونت تصرفاً — راجع ReasonedValidationException
+                    'reason' => $e instanceof ReasonedValidationException ? $e->reason : null,
+                ], fn ($value) => $value !== null), 422);
             }
         });
 

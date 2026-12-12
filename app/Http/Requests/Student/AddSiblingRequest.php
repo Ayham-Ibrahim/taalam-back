@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Student;
 
+use App\Services\PhoneOtpService;
 use App\Support\StudentLocationRules;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -9,7 +10,7 @@ use Illuminate\Validation\Rules\Password;
 
 /**
  * الطالب الأساسي يضيف أخاً — نفس الحقول الأكاديمية في RegisterStudentRequest
- * بلا إيميل/هاتف، مع كلمة مرور خاصة بالأخ (يدخل بها ببريد الأساسي).
+ * بلا إيميل/هاتف. كلمة مرور الأخ (يدخل بها ببريد الأساسي) مطلوبة فقط إن كان الدخول بالهاتف معطّلاً.
  * الإضافة مسموحة لحساب طالب أساسي فقط — حساب أخ لا يضيف إخوة (مستوى واحد).
  */
 class AddSiblingRequest extends FormRequest
@@ -25,7 +26,8 @@ class AddSiblingRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:150'],
-            'password' => ['required', 'confirmed', Password::defaults()],
+            // للدخول ببريد الأساسي فقط — مع الدخول بالهاتف يُختار الأخ من حسابات العائلة بعد رمز واتساب
+            'password' => [Rule::requiredIf(fn () => ! app(PhoneOtpService::class)->enabled()), 'nullable', 'confirmed', Password::defaults()],
             'gender' => ['nullable', Rule::in(['male', 'female'])],
             'education_type' => ['required', Rule::in(['school', 'university', 'training'])],
 

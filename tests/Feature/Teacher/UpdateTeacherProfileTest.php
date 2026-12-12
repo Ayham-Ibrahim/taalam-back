@@ -153,6 +153,50 @@ class UpdateTeacherProfileTest extends TestCase
         $this->assertSame($originalEmail, $teacher->fresh()->user->email);
     }
 
+    /** معلم سجّل برقمه بلا بريد يضيفه بنفسه اختيارياً — بلا إشعار "غيّره الأدمن" */
+    public function test_teacher_without_email_can_add_one(): void
+    {
+        Notification::fake();
+        $user = User::factory()->teacher()->create(['email' => null, 'phone' => '+971501234567']);
+        $teacher = Teacher::create(['user_id' => $user->id, 'teacher_type' => 'school']);
+        $token = $user->createToken('t')->plainTextToken;
+        User::factory()->create(['email' => 'taken@example.com']);
+
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['bio' => 'نبذة', 'email' => 'taken@example.com'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.email.0', 'هذا البريد الإلكتروني مستخدم في حساب آخر — أدخل بريداً غيره أو اترك الحقل فارغاً.');
+
+        // اختياري
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['bio' => 'نبذة'])->assertStatus(200);
+        $this->assertNull($user->fresh()->email);
+
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['bio' => 'نبذة', 'email' => 'teacher@example.com'])->assertStatus(200);
+        $this->assertSame('teacher@example.com', $user->fresh()->email);
+        Notification::assertNotSentTo($user, TeacherEmailChangedByAdmin::class);
+
+        // بعد إضافته لا يغيّره من هنا
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['email' => 'other@example.com'])->assertStatus(200);
+        $this->assertSame('teacher@example.com', $user->fresh()->email);
+    }
+
+    public function test_admin_can_fix_the_teacher_phone_and_teacher_cannot(): void
+    {
+        [$teacher, $token] = $this->createTeacher();
+        $teacher->user->update(['phone' => '0201099035467']);
+        $adminToken = User::factory()->admin()->create()->createToken('t')->plainTextToken;
+        User::factory()->create(['phone' => '0501234567']);
+
+        $this->as($adminToken)->putJson("/api/teachers/{$teacher->id}", ['phone' => '+971501234567'])
+            ->assertStatus(422)->assertJsonValidationErrors('phone');
+
+        $this->as($adminToken)->putJson("/api/teachers/{$teacher->id}", ['phone' => '+201099035467'])->assertStatus(200);
+        $this->assertSame('201099035467', $teacher->user->fresh()->normalized_phone);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'teacher.phone_updated_by_admin']);
+
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['phone' => '+201000000001'])->assertStatus(200);
+        $this->assertSame('+201099035467', $teacher->user->fresh()->phone);
+    }
+
     public function test_admin_cannot_set_a_duplicate_teacher_email(): void
     {
         [$teacher] = $this->createTeacher();

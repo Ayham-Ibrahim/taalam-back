@@ -194,7 +194,7 @@ class TeacherController extends Controller
 
     public function update(UpdateTeacherProfileRequest $request, Teacher $teacher)
     {
-        $teacher = $this->teacherService->updateProfile($teacher, $request->validated());
+        $teacher = $this->teacherService->updateProfile($teacher, $request->validated(), $request->user());
 
         return $this->success($teacher, 'تم تحديث الملف الشخصي بنجاح');
     }

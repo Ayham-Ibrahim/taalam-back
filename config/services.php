@@ -49,6 +49,25 @@ return [
         'graph_version' => env('META_GRAPH_VERSION', 'v21.0'),
     ],
 
+    // WhatsApp Cloud API — إرسال فقط (قوالب معتمدة)، بلا استقبال ولا webhook. معطّلة ما دام
+    // enabled=false أو أي من token/phone_number_id فارغاً؛ phone_number_id هو معرّف الرقم في
+    // صفحة API Setup لدى Meta، لا رقم الهاتف نفسه
+    'whatsapp' => [
+        'enabled' => env('WHATSAPP_ENABLED', false),
+        'token' => env('WHATSAPP_TOKEN'),
+        'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
+        'graph_version' => env('WHATSAPP_GRAPH_VERSION', 'v21.0'),
+        'default_language' => env('WHATSAPP_DEFAULT_LANGUAGE', 'ar'),
+        // قالب من فئة Authentication بزر "نسخ الرمز" — راجع WhatsAppMessage::otpCode
+        'otp_template' => env('WHATSAPP_OTP_TEMPLATE'),
+        'otp_language' => env('WHATSAPP_OTP_LANGUAGE', 'ar'),
+    ],
+
+    // دولة الأرقام المحلية بلا رمز دولة (بيانات قديمة) — راجع PhoneNormalizer
+    'phone' => [
+        'default_region' => env('PHONE_DEFAULT_REGION', 'AE'),
+    ],
+
     'bbb' => [
         'url' => env('BBB_URL'),
         'secret' => env('BBB_SECRET'),

@@ -1201,19 +1201,18 @@ class BookingService
      *
      * - الباقة المجانية: مرة لكل بريد مع كل معلم — البريد بعد التوحيد (EmailNormalizer)،
      *   وحساب الأخ (بلا بريد) يُحسب على بريد الحساب الأساسي، والزائر والمسجّل يتشاركان الحد.
+     *   والحساب نفسه (وعائلته) يُفحص أيضاً — من سجّل برقمه بلا بريد لا يتكرر حقه.
      *   القفل على صف المعلم: كل طلبات تجربته تمر بالتتابع.
      * - باقة الحملة: مرة واحدة لكل حساب على كل باقات الحملة مجتمعة. القفل على صف الطالب.
      */
     private function assertOneTimeRightsAvailable(Student $student, Package $package): void
     {
         if ($package->is_trial) {
-            $email = EmailNormalizer::normalize($student->loadMissing('user.primaryAccount')->user?->contactEmail());
-
             Teacher::whereKey($package->teacher_id)->lockForUpdate()->first();
 
-            if ($email !== null && $this->trialUsedWithTeacher($email, $package->teacher_id)) {
+            if ($this->trialUsedByStudent($student, $package->teacher_id)) {
                 throw ValidationException::withMessages([
-                    'package' => ['استخدمت الجلسة المجانية مع هذا المعلم مسبقاً — يحق لكل بريد جلسة مجانية واحدة مع كل معلم'],
+                    'package' => ['استخدمت الجلسة المجانية مع هذا المعلم مسبقاً — يحق لكل حساب جلسة مجانية واحدة مع كل معلم'],
                 ]);
             }
         }
@@ -1234,15 +1233,30 @@ class BookingService
         }
     }
 
-    public function trialUsedWithTeacher(string $normalizedEmail, int $teacherId): bool
+    /**
+     * @param  int|null  $familyUserId  الحساب الأساسي للعائلة (primary_user_id ?? id) — يغطي من سجّل برقمه بلا
+     *                                  بريد، فلا يتجاوز الحد لمجرد غياب البريد
+     */
+    public function trialUsedWithTeacher(?string $normalizedEmail, int $teacherId, ?int $familyUserId = null): bool
     {
+        if ($normalizedEmail === null && $familyUserId === null) {
+            return false;
+        }
+
         return Booking::query()
             ->where('teacher_id', $teacherId)
             ->whereNotIn('status', ['cancelled', 'expired'])
             ->whereHas('package', fn ($q) => $q->where('is_trial', true))
-            ->whereHas('student.user', fn ($u) => $u->where(fn ($w) => $w
-                ->where('normalized_email', $normalizedEmail)
-                ->orWhereHas('primaryAccount', fn ($p) => $p->where('normalized_email', $normalizedEmail))))
+            ->whereHas('student.user', fn ($u) => $u->where(function ($w) use ($normalizedEmail, $familyUserId) {
+                if ($familyUserId !== null) {
+                    $w->orWhere('id', $familyUserId)->orWhere('primary_user_id', $familyUserId);
+                }
+
+                if ($normalizedEmail !== null) {
+                    $w->orWhere('normalized_email', $normalizedEmail)
+                        ->orWhereHas('primaryAccount', fn ($p) => $p->where('normalized_email', $normalizedEmail));
+                }
+            }))
             ->exists();
     }
 
@@ -1255,12 +1269,16 @@ class BookingService
             ->exists();
     }
 
-    /** نفس فحص assertOneTimeRightsAvailable للباقة المجانية بلا قفل — للعرض في ملف المعلم */
+    /** فحص الباقة المجانية لطالب مسجّل — بريده وحساب عائلته معاً (assertOneTimeRightsAvailable، وللعرض في ملف المعلم) */
     public function trialUsedByStudent(Student $student, int $teacherId): bool
     {
-        $email = EmailNormalizer::normalize($student->loadMissing('user.primaryAccount')->user?->contactEmail());
+        $user = $student->loadMissing('user.primaryAccount')->user;
 
-        return $email !== null && $this->trialUsedWithTeacher($email, $teacherId);
+        return $this->trialUsedWithTeacher(
+            EmailNormalizer::normalize($user?->contactEmail()),
+            $teacherId,
+            $user ? ($user->primary_user_id ?? $user->id) : null,
+        );
     }
 
     /**

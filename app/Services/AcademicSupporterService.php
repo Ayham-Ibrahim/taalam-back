@@ -28,13 +28,16 @@ class AcademicSupporterService
 
     public function createByAdmin(array $data, User $admin, ?int $notificationDelaySeconds = null): AcademicSupporter
     {
-        return DB::transaction(function () use ($data, $admin, $notificationDelaySeconds) {
+        // الدخول بالهاتف (CreatesAccountByPhone): الرقم وحده بلا بريد ولا كلمة مرور — راجع TeacherService::createByAdmin
+        $loginPhone = app(PhoneOtpService::class)->adminCreatedLoginPhone($data['phone'] ?? null);
+
+        return DB::transaction(function () use ($data, $admin, $notificationDelaySeconds, $loginPhone) {
             $user = User::create([
                 'name' => $data['name'],
-                'email' => $data['email'],
-                'phone' => $data['phone'] ?? null,
+                'email' => $data['email'] ?? null,
+                'phone' => $loginPhone ?? $data['phone'] ?? null,
                 'role' => 'academic_support',
-                'password' => $data['password'],
+                'password' => $data['password'] ?? null,
                 'is_active' => true,
             ]);
 
@@ -45,12 +48,12 @@ class AcademicSupporterService
 
             $this->notifications->send(
                 $user,
-                new AccountCreatedByAdmin('academic_support', $data['password']),
+                new AccountCreatedByAdmin('academic_support', $loginPhone === null ? $data['password'] : null),
                 'academic_supporter.account_created',
                 $notificationDelaySeconds,
             );
 
-            $this->audit('academic_supporter.account_created', $supporter, [], ['email' => $user->email], null, $admin->id);
+            $this->audit('academic_supporter.account_created', $supporter, [], ['email' => $user->email, 'phone' => $user->phone], null, $admin->id);
 
             return $supporter;
         });
@@ -106,10 +109,25 @@ class AcademicSupporterService
     {
         $subjectIds = $data['subject_ids'] ?? null;
         $languageIds = $data['language_ids'] ?? null;
-        unset($data['subject_ids'], $data['language_ids']);
+        // البريد والرقم على حساب المستخدم — يصلان من الأدمن فقط (UpdateAcademicSupporterProfileRequest)
+        $account = array_intersect_key($data, array_flip(['email', 'phone']));
+        unset($data['subject_ids'], $data['language_ids'], $data['email'], $data['phone']);
 
         $supporter->fill($data);
         $supporter->save();
+
+        if ($account !== []) {
+            $user = $supporter->user;
+            $user->fill($account);
+            $changed = $user->getDirty();
+            unset($changed['normalized_phone'], $changed['normalized_email']);
+
+            if ($changed !== []) {
+                $old = array_intersect_key($user->getOriginal(), $changed);
+                $user->save();
+                $this->audit('academic_supporter.account_updated_by_admin', $supporter, $old, $changed);
+            }
+        }
 
         if ($subjectIds !== null) {
             $supporter->subjects()->sync($subjectIds);

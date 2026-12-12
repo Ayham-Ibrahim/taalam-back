@@ -11,6 +11,7 @@ use App\Http\Controllers\Admin\ImportBatchController;
 use App\Http\Controllers\Admin\NotificationLogController;
 use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Auth\AuthController;
+use App\Http\Controllers\Auth\PhoneAuthController;
 use App\Http\Controllers\Booking\BookingController;
 use App\Http\Controllers\Booking\EnrollmentController;
 use App\Http\Controllers\Booking\FinanceBookingController;
@@ -27,14 +28,13 @@ use App\Http\Controllers\Employee\EmployeeController;
 use App\Http\Controllers\Employee\EmployeePayrollController;
 use App\Http\Controllers\FavoriteController;
 use App\Http\Controllers\LegalPageController;
-use App\Http\Controllers\PageContentController;
 use App\Http\Controllers\HeroImageController;
-use App\Http\Controllers\SeoSettingController;
 use App\Http\Controllers\MetaController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\Package\AvailabilityController;
 use App\Http\Controllers\Package\CampaignPackageController;
 use App\Http\Controllers\Package\PackageController;
+use App\Http\Controllers\PageContentController;
 use App\Http\Controllers\Payment\PaymentWebhookController;
 use App\Http\Controllers\Payout\FinancePayoutController;
 use App\Http\Controllers\Payout\PayoutController;
@@ -47,6 +47,7 @@ use App\Http\Controllers\Report\StudentsReportController;
 use App\Http\Controllers\Report\TeacherSessionsReportController;
 use App\Http\Controllers\Reschedule\RescheduleRequestController;
 use App\Http\Controllers\Review\ReviewController;
+use App\Http\Controllers\SeoSettingController;
 use App\Http\Controllers\Session\BbbAnalyticsCallbackController;
 use App\Http\Controllers\Session\ClassSessionController;
 use App\Http\Controllers\Session\PendingActionsController;
@@ -79,6 +80,18 @@ Route::prefix('auth')->group(function () {
     Route::middleware('throttle:password-reset')->post('forgot-password', [AuthController::class, 'forgotPassword']);
     Route::middleware('throttle:password-reset')->post('reset-password', [AuthController::class, 'resetPassword']);
 
+    // دخول الطالب والمعلم برقم هاتفه ورمز واتساب (PhoneOtpService) — الإدارة بالبريد (auth/login)
+    Route::get('login-options', [PhoneAuthController::class, 'options']);
+    Route::middleware('throttle:phone-otp')->post('phone/code', [PhoneAuthController::class, 'sendLoginCode']);
+    Route::middleware('throttle:phone-login')->post('phone/login', [PhoneAuthController::class, 'login']);
+    // رقم مكرر بين حسابات مستقلة: login يعيد الحسابات وتذكرة، ثم يُختار الحساب هنا
+    Route::middleware('throttle:phone-login')->post('phone/login/choose', [PhoneAuthController::class, 'chooseLoginAccount']);
+    // تسجيل الطالب برقمه (والحملة): رمز على الرقم أولاً، ثم يُرسل مع بيانات التسجيل
+    Route::middleware('throttle:phone-otp')->post('register/phone/code', [PhoneAuthController::class, 'sendRegisterCode']);
+    // حساب قديم مسجّل بالبريد بلا رقم يربط رقمه (يثبت كلمة مروره ثم الرقم برمز) — كي لا ينشئ حساباً مكرراً
+    Route::middleware(['throttle:login', 'throttle:phone-otp'])->post('phone/link/code', [PhoneAuthController::class, 'sendLinkCode']);
+    Route::middleware(['throttle:login', 'throttle:phone-login'])->post('phone/link', [PhoneAuthController::class, 'linkPhone']);
+
     Route::middleware('auth:sanctum')->group(function () {
         Route::post('logout', [AuthController::class, 'logout']);
         Route::get('me', [AuthController::class, 'me']);
@@ -91,6 +104,9 @@ Route::middleware('auth:sanctum')->put('me/profile', [ProfileController::class, 
 // الطالب يحدد دولته وولايته وحدهما (نافذة تطلبهما ممن سجّل قبل إضافتهما) — بلا بقية الحقول الأكاديمية
 Route::middleware('auth:sanctum')->put('me/location', [StudentController::class, 'updateMyLocation']);
 Route::middleware(['auth:sanctum', 'throttle:password-change'])->put('me/password', [ProfileController::class, 'updatePassword']);
+// تغيير رقم الهاتف بإثبات ملكية الرقم الجديد برمز واتساب — الرقم وسيلة دخول الطالب
+Route::middleware(['auth:sanctum', 'throttle:phone-otp'])->post('me/phone/code', [PhoneAuthController::class, 'sendPhoneChangeCode']);
+Route::middleware(['auth:sanctum', 'throttle:phone-login'])->put('me/phone', [PhoneAuthController::class, 'confirmPhoneChange']);
 
 // حسابات الإخوة — الطالب الأساسي يضيف إخوته ويبدّل بين حسابات العائلة (SiblingAccountService)
 Route::middleware('auth:sanctum')->group(function () {

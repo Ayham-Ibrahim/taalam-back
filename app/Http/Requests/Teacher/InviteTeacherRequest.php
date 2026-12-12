@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Teacher;
 
 use App\Models\Teacher;
+use App\Rules\UniquePhone;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -18,7 +19,7 @@ class InviteTeacherRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:150'],
             'email' => ['required', 'email', 'max:150', 'unique:users,email'],
-            'phone' => ['nullable', 'string', 'max:25', 'unique:users,phone'],
+            'phone' => ['nullable', 'string', 'max:25', new UniquePhone],
             'teacher_type' => ['required', Rule::in(['school', 'university', 'training_center'])],
             // يختارها الأدمن من القائمة — يستبدلها متصفح المعلم لاحقاً عند قبول الدعوة
             'timezone' => ['nullable', 'string', 'max:64', 'timezone:all_with_bc'],

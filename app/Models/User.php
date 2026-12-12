@@ -3,7 +3,9 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Notifications\ResetPassword;
 use App\Support\EmailNormalizer;
+use App\Support\PhoneNormalizer;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -51,6 +53,8 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        // مفتاح مطابقة داخلي (دخول الطالب برقمه) — لا يظهر لو سُلسل النموذج خاماً في رد ما
+        'normalized_phone',
     ];
 
     /**
@@ -78,12 +82,16 @@ class User extends Authenticatable
 
     public const ACCOUNT_GUEST = 'guest';
 
-    /** normalized_email يتبع email دائماً — أي مسار يكتب البريد (تسجيل، تعديل ملف، أدمن) */
+    /** normalized_email وnormalized_phone يتبعان email وphone دائماً — أي مسار يكتبهما (تسجيل، تعديل ملف، أدمن، استيراد) */
     protected static function booted(): void
     {
         static::saving(function (User $user) {
             if ($user->isDirty('email') || ($user->email !== null && $user->normalized_email === null)) {
                 $user->normalized_email = EmailNormalizer::normalize($user->email);
+            }
+
+            if ($user->isDirty('phone')) {
+                $user->normalized_phone = PhoneNormalizer::toInternational($user->phone);
             }
         });
     }
@@ -157,6 +165,31 @@ class User extends Authenticatable
         return $this->contactEmail();
     }
 
+    /**
+     * رقم واتساب بالصيغة الدولية التي تطلبها Cloud API: حقل whatsapp ثم phone، ولحساب أخ
+     * بلا رقم يُرجع لرقم الحساب الأساسي (كما في contactEmail). null = لا يُرسل له واتساب.
+     */
+    public function routeNotificationForWhatsApp(): ?string
+    {
+        $candidates = [$this->whatsapp, $this->phone];
+
+        if ($this->primary_user_id !== null && blank($this->whatsapp) && blank($this->phone)) {
+            $candidates[] = $this->primaryAccount?->whatsapp;
+            $candidates[] = $this->primaryAccount?->phone;
+        }
+
+        foreach ($candidates as $candidate) {
+            $number = PhoneNormalizer::toInternational($candidate);
+
+            // E.164: لا يتجاوز 15 رقماً، وأقل من 8 لا يكون رقماً دولياً كاملاً
+            if ($number !== null && strlen($number) >= 8 && strlen($number) <= 15) {
+                return $number;
+            }
+        }
+
+        return null;
+    }
+
     public function isAdmin(): bool
     {
         return $this->role === 'admin';
@@ -196,6 +229,6 @@ class User extends Authenticatable
      */
     public function sendPasswordResetNotification($token): void
     {
-        $this->notify(new \App\Notifications\ResetPassword($token));
+        $this->notify(new ResetPassword($token));
     }
 }

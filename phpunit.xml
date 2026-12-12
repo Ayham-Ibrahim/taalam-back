@@ -36,5 +36,7 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <env name="PHONE_OTP_DRIVER" value="whatsapp"/>
+        <env name="WHATSAPP_ENABLED" value="false"/>
     </php>
 </phpunit>

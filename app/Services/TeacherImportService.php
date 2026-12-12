@@ -8,6 +8,7 @@ use App\Models\Teacher;
 use App\Models\User;
 use App\Rules\EmailHasMailExchangeRecord;
 use App\Rules\NotSpreadsheetFormula;
+use App\Rules\UniquePhone;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -121,7 +122,7 @@ class TeacherImportService
         $validator = Validator::make($normalized, [
             'name' => ['required', 'string', 'max:150', new NotSpreadsheetFormula],
             'email' => ['required', 'email', 'max:150', 'unique:users,email', new EmailHasMailExchangeRecord],
-            'phone' => ['nullable', 'string', 'max:25', 'unique:users,phone'],
+            'phone' => ['nullable', 'string', 'max:25', new UniquePhone],
             'whatsapp' => ['nullable', 'string', 'max:25'],
             'gender' => ['nullable', Rule::in(['male', 'female'])],
             'teacher_type' => ['required', Rule::in(['school', 'university', 'training_center'])],

@@ -212,4 +212,47 @@ class UpdateStudentProfileTest extends TestCase
 
         $this->assertSame(now()->subYears(18)->toDateString(), $student->fresh()->birth_date->toDateString());
     }
+
+    /** من سجّل برقمه بلا بريد يضيفه اختيارياً مع إكمال ملفه — لتصله الإشعارات */
+    public function test_a_student_without_email_can_add_one_while_completing_the_profile(): void
+    {
+        $user = User::factory()->student()->create(['email' => null, 'phone' => '+971501234567']);
+        $student = Student::create(['user_id' => $user->id]);
+        $field = CourseField::create(['code' => 'f-'.uniqid(), 'name_ar' => 'مجال']);
+        $token = $user->createToken('t')->plainTextToken;
+        $payload = ['education_type' => 'training', 'course_field_id' => $field->id, 'level' => 'beginner'];
+
+        $this->as($token)->putJson("/api/students/{$student->id}", [...$payload, 'email' => 'not-an-email'])
+            ->assertStatus(422)->assertJsonValidationErrors(['email']);
+
+        User::factory()->create(['email' => 'taken@example.com']);
+        $this->as($token)->putJson("/api/students/{$student->id}", [...$payload, 'email' => 'taken@example.com'])
+            ->assertStatus(422)->assertJsonValidationErrors(['email']);
+        $this->assertNull($student->fresh()->course_field_id);
+
+        // اختياري — بلا بريد يُحفظ الملف كما كان
+        $this->as($token)->putJson("/api/students/{$student->id}", $payload)->assertOk();
+        $this->assertNull($user->fresh()->email);
+
+        $this->as($token)->putJson("/api/students/{$student->id}", [...$payload, 'email' => 'Student@Example.com'])->assertOk();
+        $this->assertSame('Student@Example.com', $user->fresh()->email);
+        $this->assertNotNull($user->fresh()->normalized_email);
+    }
+
+    public function test_an_existing_email_is_not_changed_from_the_profile_completion(): void
+    {
+        $user = User::factory()->student()->create(['email' => 'old@example.com']);
+        $student = Student::create(['user_id' => $user->id]);
+        $field = CourseField::create(['code' => 'f-'.uniqid(), 'name_ar' => 'مجال']);
+        $token = $user->createToken('t')->plainTextToken;
+
+        $this->as($token)->putJson("/api/students/{$student->id}", [
+            'education_type' => 'training',
+            'course_field_id' => $field->id,
+            'level' => 'beginner',
+            'email' => 'new@example.com',
+        ])->assertOk();
+
+        $this->assertSame('old@example.com', $user->fresh()->email);
+    }
 }

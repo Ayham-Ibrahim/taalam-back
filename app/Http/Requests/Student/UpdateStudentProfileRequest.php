@@ -39,7 +39,20 @@ class UpdateStudentProfileRequest extends FormRequest
             'guardian_name' => ['required_if:education_type,school', 'nullable', 'string', 'max:150', 'regex:/^[\p{L}\p{M}]+(?:[\s\'-][\p{L}\p{M}]+)*$/u'],
             // أرقام فقط (٧–٢٤ خانة) مع بادئة + اختيارية — نفس نمط بقية حقول الهاتف
             'guardian_phone' => ['required_if:education_type,school', 'nullable', 'string', 'max:25', 'regex:/^\+?[0-9]{7,24}$/'],
+
+            // من سجّل برقمه بلا بريد يضيفه اختيارياً لتصله الإشعارات — تغيير بريد قائم ليس من هذا المسار
+            'email' => $this->canAddEmail()
+                ? ['nullable', 'email', 'max:150', 'unique:users,email']
+                : ['exclude'],
         ];
+    }
+
+    /** حساب الطالب نفسه (لا من يطلب — قد يكون الأدمن) بلا بريد، وليس حساب أخ يصله بريد الأساسي */
+    private function canAddEmail(): bool
+    {
+        $user = $this->route('student')->user;
+
+        return $user !== null && $user->email === null && ! $user->isSiblingAccount();
     }
 
     public function attributes(): array
@@ -56,6 +69,7 @@ class UpdateStudentProfileRequest extends FormRequest
             'course_field_id' => 'مجال الدورة',
             'guardian_name' => 'اسم ولي الأمر',
             'guardian_phone' => 'هاتف ولي الأمر',
+            'email' => 'البريد الإلكتروني',
         ];
     }
 
@@ -63,6 +77,9 @@ class UpdateStudentProfileRequest extends FormRequest
     {
         return [
             ...StudentLocationRules::messages(),
+            'email.email' => 'صيغة البريد الإلكتروني غير صحيحة.',
+            'email.max' => 'البريد الإلكتروني يجب ألا يتجاوز 150 حرفاً.',
+            'email.unique' => 'هذا البريد الإلكتروني مستخدم في حساب آخر — أدخل بريداً غيره أو اترك الحقل فارغاً.',
             'grade.integer' => 'الصف الدراسي يجب أن يكون رقمًا صحيحًا بين 1 و 12.',
             'grade.min' => 'الصف الدراسي يجب أن يكون بين 1 و 12.',
             'grade.max' => 'الصف الدراسي يجب أن يكون بين 1 و 12.',
