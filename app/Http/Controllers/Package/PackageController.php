@@ -42,8 +42,8 @@ class PackageController extends Controller
 
         $packages = Package::query()
             ->select([
-                'id', 'teacher_id', 'title', 'subject_id', 'session_format', 'is_trial', 'capacity',
-                'enrolled_count', 'sessions_count',
+                'id', 'teacher_id', 'title', 'subject_id', 'session_format', 'is_flexible', 'is_trial', 'capacity',
+                'enrolled_count', 'sessions_count', 'max_sessions',
                 'teacher_price', 'platform_margin_percent', 'student_price', 'platform_revenue',
                 'currency', 'discount_percent', 'grades', 'status', 'submitted_at', 'approved_at',
                 'approved_by', 'rejection_reason', 'created_at', 'audience', 'schedule_timezone',
@@ -342,6 +342,15 @@ class PackageController extends Controller
         $package = $this->approvalService->rejectPriceChange($package, $request->user(), $request->validated('reason'));
 
         return $this->success($this->resourceFor($package, $request->user()), 'تم رفض السعر الجديد — يبقى السعر الحالي');
+    }
+
+    /** سقف الباقات الحرة للمعلم وما استهلكه منه — PackageService::flexibleQuota */
+    public function flexibleQuota(Request $request)
+    {
+        $teacher = $request->user()->loadMissing('teacher')->teacher;
+        abort_unless($teacher !== null, 403);
+
+        return $this->success($this->packageService->flexibleQuota($teacher));
     }
 
     /** يضبط كل باقات المعلم الفردية على أوقات توفّره في ملفه الشخصي — PackageService::applyAvailabilityToAllPackages */

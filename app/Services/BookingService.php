@@ -43,6 +43,7 @@ class BookingService
         private readonly NotificationService $notifications,
         private readonly ConversationService $conversations,
         private readonly PackageAvailabilityService $availability,
+        private readonly PricingService $pricing,
     ) {}
 
     /**
@@ -121,7 +122,7 @@ class BookingService
                 'requested_slots' => $slots,
                 'requested_timezone' => $timezone,
                 'hold_expires_at' => null,
-            ], $this->resolveCouponOverrides($couponCode, $package)));
+            ], $this->resolveCouponOverrides($couponCode, $package, count($slots))), count($slots));
 
             // قفل صف المعلم: حجزان متزامنان على نفس الموعد يمرّان بالتتابع، فيرى الثاني
             // جلسات الأول في فحص التعارض الملزم داخل scheduleIndividualSessions
@@ -753,13 +754,18 @@ class BookingService
             ->values();
     }
 
+    /** الثابتة: موعد لكل جلسة من جلساتها بالضبط. الحرة: عدد يختاره الطالب بين حدّيها */
     private function assertSlotsCountMatchesPackage(Package $package, array $slots): void
     {
-        if (count($slots) !== $package->sessions_count) {
-            throw ValidationException::withMessages([
-                'slots' => ["يجب اختيار موعد لكل جلسة من جلسات الباقة ({$package->sessions_count} جلسة بالضبط)."],
-            ]);
+        if ($package->allowsSessionsCount(count($slots))) {
+            return;
         }
+
+        throw ValidationException::withMessages([
+            'slots' => [$package->isFlexible()
+                ? "اختر من {$package->sessions_count} إلى {$package->max_sessions} جلسة، بموعد لكل جلسة."
+                : "يجب اختيار موعد لكل جلسة من جلسات الباقة ({$package->sessions_count} جلسة بالضبط)."],
+        ]);
     }
 
     /**
@@ -980,7 +986,7 @@ class BookingService
                 'status' => 'confirmed',
                 'confirmed_at' => now(),
                 'hold_expires_at' => null,
-            ], $this->resolveCouponOverrides($couponCode, $package)));
+            ], $this->resolveCouponOverrides($couponCode, $package, $slots ? count($slots) : null)), $slots ? count($slots) : null);
 
             // الحجز اليدوي مؤكَّد فوراً بلا مرحلة موافقة وسيطة، فهو الفرصة
             // الوحيدة لمنع التعارض هنا — لا فرق عن الحجز الذاتي من ناحية
@@ -1311,24 +1317,48 @@ class BookingService
         $package->update(['enrolled_count' => $package->enrolled_count + 1]);
     }
 
-    private function createBookingRecord(Student $student, Package $package, array $overrides = []): Booking
+    /**
+     * سعر الحجز: بعدد الباقة نفسه هو سعرها المعتمد المخزَّن، والحرة بعدد آخر سعر الجلسة × العدد
+     * (PricingService::calculatePackagePrice) بسعر الساعة ونسبة المنصة المعتمدين.
+     *
+     * @return array{student_price: float, platform_revenue: float}
+     */
+    private function priceFor(Package $package, int $sessionsCount): array
     {
+        if ($sessionsCount === $package->sessions_count) {
+            return [
+                'student_price' => (float) $package->student_price,
+                'platform_revenue' => (float) $package->platform_revenue,
+            ];
+        }
+
+        return $this->pricing->calculatePackagePrice($package, (float) $package->teacher_price, (float) $package->platform_margin_percent, $sessionsCount);
+    }
+
+    /**
+     * $sessionsCount: عدد جلسات الباقة الحرة الذي اختاره الطالب (عدد مواعيده) — بلاه عدد الباقة.
+     */
+    private function createBookingRecord(Student $student, Package $package, array $overrides = [], ?int $sessionsCount = null): Booking
+    {
+        $sessionsCount ??= $package->sessions_count;
+        $price = $this->priceFor($package, $sessionsCount);
+
         return Booking::create(array_merge([
             'reference' => 'BK-'.strtoupper(Str::random(10)),
             'student_id' => $student->id,
             'teacher_id' => $package->teacher_id,
             'package_id' => $package->id,
-            'amount_paid' => $package->student_price,
+            'amount_paid' => $price['student_price'],
             // صافي المعلم = ما دفعه الطالب − حصة المنصة (الهامش يُخصم من سعر المعلم، لا يُضاف فوقه)
-            'teacher_amount' => round($package->student_price - $package->platform_revenue, 2),
-            'platform_amount' => $package->platform_revenue,
+            'teacher_amount' => round($price['student_price'] - $price['platform_revenue'], 2),
+            'platform_amount' => $price['platform_revenue'],
             'margin_percent_snapshot' => $package->platform_margin_percent,
             'currency' => $package->currency,
             // باقة الحملة: المعلم يأخذ راتباً ثابتاً عنها — الحجز خارج المستحقات وتعويض الغياب
             'excluded_from_payouts' => $package->isCampaign(),
-            'sessions_total' => $package->sessions_count,
+            'sessions_total' => $sessionsCount,
             'sessions_used' => 0,
-            'sessions_remaining' => $package->sessions_count,
+            'sessions_remaining' => $sessionsCount,
             'expires_at' => $package->validity_days ? now()->addDays($package->validity_days)->toDateString() : null,
             'status' => 'pending_payment',
             'hold_expires_at' => now()->addMinutes((int) $this->settings->get('booking_payment_hold_minutes', 15)),
@@ -1344,13 +1374,13 @@ class BookingService
      *
      * @return array<string, mixed>
      */
-    private function resolveCouponOverrides(?string $couponCode, Package $package): array
+    private function resolveCouponOverrides(?string $couponCode, Package $package, ?int $sessionsCount = null): array
     {
         if (! $couponCode) {
             return [];
         }
 
-        $result = $this->coupons->validateAndReserve($couponCode, $package);
+        $result = $this->coupons->validateAndReserve($couponCode, $package, $this->priceFor($package, $sessionsCount ?? $package->sessions_count));
 
         return [
             'coupon_id' => $result['coupon']->id,

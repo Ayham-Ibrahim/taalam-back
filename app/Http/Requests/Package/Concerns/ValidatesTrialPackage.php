@@ -6,7 +6,7 @@ use Illuminate\Validation\Rule;
 
 /**
  * باقة التجربة المجانية (is_trial): جلسة تعريفية واحدة فردية بسعر صفر. قيمها الثابتة
- * (النوع/النصاب/عدد الجلسات/السعر) يفرضها PackageService، فإرسالها اختياري لكن بقيمتها
+ * (النوع/النصاب/عدد الجلسات/السعر، ولا تكون حرة) يفرضها PackageService، فإرسالها اختياري لكن بقيمتها
  * الصحيحة فقط. المادة والمناهج والمراحل والصفوف والخصم ممنوعة — لا بيانات مضللة عن
  * محتوى جلسة هدفها التعريف بالمعلم لا تدريس مادة.
  */
@@ -37,6 +37,8 @@ trait ValidatesTrialPackage
             'session_format' => ['required', Rule::in(['individual'])],
             'capacity' => ['sometimes', 'integer', Rule::in([1])],
             'sessions_count' => ['sometimes', 'integer', Rule::in([1])],
+            'is_flexible' => ['sometimes', 'declined'],
+            'max_sessions' => ['prohibited'],
             'teacher_price' => ['sometimes', 'numeric', 'min:0', 'max:0'],
             'discount_percent' => ['prohibited'],
             'curriculum_ids' => ['prohibited'],
@@ -59,6 +61,8 @@ trait ValidatesTrialPackage
             'session_format.in' => 'الباقة المجانية فردية فقط',
             'capacity.in' => 'نصاب الباقة المجانية طالب واحد فقط',
             'sessions_count.in' => 'الباقة المجانية جلسة واحدة فقط',
+            'is_flexible.declined' => 'الباقة المجانية لا تكون حرة',
+            'max_sessions.prohibited' => 'الباقة المجانية جلسة واحدة فقط',
             'teacher_price.min' => 'الباقة المجانية سعرها صفر',
             'teacher_price.max' => 'الباقة المجانية سعرها صفر',
             'discount_percent.prohibited' => 'لا خصم على باقة مجانية',

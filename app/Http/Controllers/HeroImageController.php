@@ -200,6 +200,9 @@ class HeroImageController extends Controller
                     'title' => $package->title,
                     'subject' => $package->subject?->name_ar,
                     'sessionsCount' => $package->sessions_count,
+                    // باقة حرة: price سعر الحد الأدنى (sessionsCount) والطالب يختار حتى maxSessions
+                    'isFlexible' => $package->isFlexible(),
+                    'maxSessions' => $package->isFlexible() ? $package->max_sessions : null,
                     'price' => (float) $package->student_price,
                     'currency' => $package->currency,
                     'discountPercent' => $package->discount_percent ? (float) $package->discount_percent : null,
