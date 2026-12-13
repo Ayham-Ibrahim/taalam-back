@@ -170,6 +170,7 @@ Route::get('meta/stats', [MetaController::class, 'stats']);
 Route::get('meta/filters', [MetaController::class, 'filters']);
 Route::get('meta/contact-info', [MetaController::class, 'contactInfo']);
 Route::get('meta/hero-settings', [MetaController::class, 'heroSettings']);
+Route::get('meta/booking-rules', [MetaController::class, 'bookingRules']);
 Route::get('meta/top-subjects', [MetaController::class, 'topSubjects']);
 
 // رسالة زائر غير مسجَّل من نموذج "تواصل معنا" — بلا حساب، برقم هاتفه فقط (ComplaintService::fileGuest)
