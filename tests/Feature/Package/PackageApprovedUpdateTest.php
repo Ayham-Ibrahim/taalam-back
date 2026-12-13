@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\Package;
 
+use App\Models\Curriculum;
 use App\Models\Package;
+use App\Models\Stage;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Models\Teacher;
@@ -143,6 +145,47 @@ class PackageApprovedUpdateTest extends TestCase
             ->assertStatus(422)->assertJsonValidationErrors(['package']);
 
         $this->as($token)->putJson("/api/packages/{$package->id}/details", ['title' => 'تجربة'])->assertOk();
+    }
+
+    public function test_subject_curricula_stages_and_grades_apply_immediately(): void
+    {
+        [$teacher, $token] = $this->teacher();
+        $package = $this->package($teacher, ['grades' => [9]]);
+        $oldCurriculum = Curriculum::create(['code' => 'cur-old', 'name_ar' => 'منهج قديم']);
+        $package->curricula()->sync([$oldCurriculum->id]);
+
+        $subject = Subject::create(['code' => 'subj-new', 'name_ar' => 'فيزياء', 'education_type' => 'school']);
+        $curriculum = Curriculum::create(['code' => 'cur-new', 'name_ar' => 'منهج وزاري']);
+        $stage = Stage::create(['code' => 'stage-sec', 'name_ar' => 'الثانوية', 'education_type' => 'school']);
+
+        $this->as($token)->putJson("/api/packages/{$package->id}/details", [
+            'subject_id' => $subject->id,
+            'curriculum_ids' => [$curriculum->id],
+            'stage_ids' => [$stage->id],
+            'grades' => [10, 11],
+        ])->assertOk();
+
+        $package->refresh();
+        $this->assertSame('active', $package->status);
+        $this->assertSame($subject->id, $package->subject_id);
+        $this->assertSame([10, 11], $package->grades);
+        $this->assertSame([$curriculum->id], $package->curricula()->pluck('curricula.id')->all());
+        $this->assertSame([$stage->id], $package->stages()->pluck('stages.id')->all());
+
+        // مصفوفة فارغة تمسح الصفوف والمناهج
+        $this->as($token)->putJson("/api/packages/{$package->id}/details", ['curriculum_ids' => [], 'grades' => []])->assertOk();
+        $package->refresh();
+        $this->assertNull($package->grades);
+        $this->assertSame(0, $package->curricula()->count());
+    }
+
+    public function test_trial_package_rejects_taxonomy_changes(): void
+    {
+        [$teacher, $token] = $this->teacher();
+        $package = $this->package($teacher, ['is_trial' => true, 'teacher_price' => 0, 'student_price' => 0, 'platform_revenue' => 0]);
+
+        $this->as($token)->putJson("/api/packages/{$package->id}/details", ['grades' => [5]])
+            ->assertStatus(422)->assertJsonValidationErrors(['package']);
     }
 
     public function test_campaign_package_and_other_teacher_are_forbidden(): void
