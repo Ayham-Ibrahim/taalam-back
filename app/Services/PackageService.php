@@ -181,7 +181,7 @@ class PackageService
      * بأي شيء هنا: مبلغها وعدد جلساتها نسخة وقت الحجز (createBookingRecord)، والتمديد يُسعَّر
      * من الاشتراك الأصلي لا من الباقة.
      *
-     * - العنوان والوصف: فوراً.
+     * - العنوان والوصف والمادة والمناهج والمراحل والصفوف: فوراً.
      * - سعر الساعة: يُحفظ في pending_teacher_price وتبقى الباقة قابلة للحجز بسعرها الحالي حتى
      *   يعتمده الأدمن (PackageApprovalService::approvePriceChange). إرسال السعر الحالي نفسه
      *   يلغي طلب تغيير معلّق.
@@ -190,7 +190,7 @@ class PackageService
      *   (BookingService::sessionsFor) — فلا يتغير عددها إلا قبل أي حجز، ومع تواريخ جديدة
      *   بعدد الجلسات الجديد.
      * - الحرة: عدد الجلسات حدها الأدنى (بنفس قاعدة العدد أعلاه)، وحدها الأعلى (max_sessions) فوراً.
-     * - المجانية: جلسة واحدة بسعر صفر دائماً، فالعنوان والوصف فقط.
+     * - المجانية: جلسة واحدة بسعر صفر وبلا تصنيف دائماً، فالعنوان والوصف فقط.
      */
     public function updateApproved(Package $package, array $data, User $user): Package
     {
@@ -220,7 +220,9 @@ class PackageService
             );
         }
 
-        if ($package->is_trial && ($priceChanged || $countChanged)) {
+        $taxonomyFields = array_intersect_key($data, array_flip(['subject_id', 'curriculum_ids', 'stage_ids', 'grades']));
+
+        if ($package->is_trial && ($priceChanged || $countChanged || $taxonomyFields)) {
             throw ValidationException::withMessages([
                 'package' => ['الباقة المجانية جلسة واحدة بسعر صفر — يمكن تعديل عنوانها ووصفها فقط'],
             ]);
@@ -241,9 +243,25 @@ class PackageService
         }
 
         return DB::transaction(function () use ($package, $data, $user, $priceChanged, $countChanged, $maxChanged) {
-            $old = $package->only(['title', 'description', 'sessions_count', 'max_sessions', 'student_price', 'platform_revenue', 'pending_teacher_price']);
+            $snapshot = fn () => $package->only(['title', 'description', 'subject_id', 'grades', 'sessions_count', 'max_sessions', 'student_price', 'platform_revenue', 'pending_teacher_price']) + [
+                'curriculum_ids' => $package->curricula()->pluck('curricula.id')->sort()->values()->all(),
+                'stage_ids' => $package->stages()->pluck('stages.id')->sort()->values()->all(),
+            ];
+            $old = $snapshot();
 
-            $package->fill(array_intersect_key($data, array_flip(['title', 'description'])));
+            $package->fill(array_intersect_key($data, array_flip(['title', 'description', 'subject_id'])));
+
+            if (array_key_exists('grades', $data)) {
+                $package->grades = ! empty($data['grades']) ? array_values($data['grades']) : null;
+            }
+
+            if (array_key_exists('curriculum_ids', $data)) {
+                $package->curricula()->sync($data['curriculum_ids'] ?? []);
+            }
+
+            if (array_key_exists('stage_ids', $data)) {
+                $package->stages()->sync($data['stage_ids'] ?? []);
+            }
 
             // الحد الأعلى للحرة لا يمس السعر (سعر الجلسة ثابت) — فوراً كالعنوان
             if ($maxChanged) {
@@ -278,7 +296,7 @@ class PackageService
                 $this->syncSchedules($package, $data['schedules'], $package->teacher);
             }
 
-            $this->audit('package.updated_after_approval', $package, $old, $package->only(array_keys($old)), null, $user->id);
+            $this->audit('package.updated_after_approval', $package, $old, $snapshot(), null, $user->id);
 
             return $package->fresh(['curricula', 'stages', 'schedules', 'subject:id,name_ar']);
         });
