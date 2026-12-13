@@ -171,6 +171,7 @@ Route::get('meta/filters', [MetaController::class, 'filters']);
 Route::get('meta/contact-info', [MetaController::class, 'contactInfo']);
 Route::get('meta/hero-settings', [MetaController::class, 'heroSettings']);
 Route::get('meta/top-subjects', [MetaController::class, 'topSubjects']);
+Route::get('meta/search-suggestions', [MetaController::class, 'searchSuggestions']);
 
 // رسالة زائر غير مسجَّل من نموذج "تواصل معنا" — بلا حساب، برقم هاتفه فقط (ComplaintService::fileGuest)
 Route::middleware('throttle:guest-complaint')->post('complaints/guest', [ComplaintController::class, 'storeGuest']);
