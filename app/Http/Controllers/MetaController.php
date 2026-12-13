@@ -13,6 +13,7 @@ use App\Models\Stage;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Models\Teacher;
+use App\Services\PackageAvailabilityService;
 use App\Services\SettingsService;
 use App\Support\FuzzyNameMatcher;
 use Illuminate\Http\Request;
@@ -142,6 +143,19 @@ class MetaController extends Controller
     {
         return $this->success([
             'slideIntervalSeconds' => $settings->get('hero_slide_interval_seconds', 8),
+        ]);
+    }
+
+    /**
+     * قواعد مواعيد الحجز (مهلة التحضير والمدى) — تحجب الواجهة بها الأوقات القريبة حيث لا تعتمد
+     * على available-slots (تمديد المعلم لطالبه، وتمديد باقة معطّلة يرفضها ذاك المسار). الفحص
+     * الملزم يبقى في PackageAvailabilityService::assertWithinBookingWindow.
+     */
+    public function bookingRules(PackageAvailabilityService $availability)
+    {
+        return $this->success([
+            'min_notice_hours' => round($availability->minNoticeMinutes() / 60, 1),
+            'max_advance_days' => $availability->maxAdvanceDays(),
         ]);
     }
 

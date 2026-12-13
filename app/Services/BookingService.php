@@ -223,7 +223,8 @@ class BookingService
      * المعلم (أو الأدمن) يمدّد اشتراك طالبه بمواعيد يحددها هو — بلا موافقة وسيطة (هو صاحب القرار):
      * تُنشأ الجلسات فوراً وينتقل التمديد للدفع (pending_payment بمهلة booking_payment_hold_minutes)،
      * ويُبلَّغ الطالب بطلب الدفع. نفس السعر والأهلية كطلب الطالب (assertExtendable). المواعيد
-     * بتوقيت حساب من أنشأها، ولا تُقيَّد بأيام الباقة وساعات التوفّر — المعلم يقرر وقته بنفسه.
+     * بتوقيت حساب من أنشأها، ولا تُقيَّد بأيام الباقة وساعات التوفّر — المعلم يقرر وقته بنفسه —
+     * لكن تخضع لمهلة التحضير والمدى (assertWithinBookingWindow) كي يلحق الطالب الدفع.
      *
      * @param  array<int, array{date: string, start_time: string}>  $slots
      */
@@ -241,6 +242,8 @@ class BookingService
         $anchors = $this->slotsToAnchors($slots, $timezone);
         $this->assertSlotsNotInPast($anchors);
         $this->assertSlotsDontOverlapEachOther($anchors, $durationMinutes);
+        // نفس مهلة التحضير الدنيا للطالب — كي يبقى له وقت للدفع قبل الجلسة
+        $this->availability->assertWithinBookingWindow($anchors);
 
         $booking = DB::transaction(function () use ($parent, $creator, $slots, $timezone, $anchors) {
             $booking = $this->createExtensionRecord($parent, $slots, $timezone);
@@ -481,9 +484,14 @@ class BookingService
         // الدفع: confirmed + غرف BBB) بلا Payment معلَّق ولا مهلة دفع.
         $isFree = (float) $booking->package->student_price <= 0;
 
+        // المهلة لا تتجاوز بداية أول جلسة — وإلا تمر الجلسة والحجز ما زال بانتظار الدفع
+        $holdExpiresAt = $isFree ? null : now()
+            ->addMinutes((int) $this->settings->get('booking_payment_hold_minutes', 15))
+            ->min($anchors->first()->copy()); // slotsToAnchors مرتبة تصاعدياً
+
         $booking->update([
             'status' => 'pending_payment',
-            'hold_expires_at' => $isFree ? null : now()->addMinutes((int) $this->settings->get('booking_payment_hold_minutes', 15)),
+            'hold_expires_at' => $holdExpiresAt,
         ]);
 
         if ($isFree) {
