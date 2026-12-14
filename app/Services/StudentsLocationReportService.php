@@ -144,7 +144,7 @@ class StudentsLocationReportService
      */
     private function bySubject(array $filters): array
     {
-        [$running, $runningBindings] = $this->runningCondition('sb');
+        [$running, $runningBindings] = self::runningCondition('sb');
         $names = Subject::query()->pluck('name_ar', 'id');
 
         return $this->filtered($filters)
@@ -259,7 +259,7 @@ class StudentsLocationReportService
     private function bookingStats()
     {
         $paid = "'".implode("','", self::PAID_STATUSES)."'";
-        [$running, $runningBindings] = $this->runningCondition('bookings');
+        [$running, $runningBindings] = self::runningCondition('bookings');
 
         return DB::table('bookings')
             ->select('student_id')
@@ -276,7 +276,7 @@ class StudentsLocationReportService
      *
      * @return array{0: string, 1: array} [شرط SQL على جدول الحجوزات $alias، قيمه]
      */
-    private function runningCondition(string $alias): array
+    public static function runningCondition(string $alias): array
     {
         $statuses = "'".implode("','", self::RUNNING_STATUSES)."'";
         $sessions = "SELECT 1 FROM session_attendees ra JOIN class_sessions rs ON rs.id = ra.class_session_id
