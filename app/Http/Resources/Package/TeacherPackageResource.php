@@ -40,6 +40,7 @@ class TeacherPackageResource extends JsonResource
             'currency' => $this->currency,
             'discount_percent' => $this->discount_percent !== null ? (float) $this->discount_percent : null,
             'status' => $this->status,
+            'can_delete' => $this->when($this->has_bookings !== null, fn () => ! $this->has_bookings),
             'submitted_at' => $this->submitted_at,
             'approved_at' => $this->approved_at,
             'rejection_reason' => $this->rejection_reason,

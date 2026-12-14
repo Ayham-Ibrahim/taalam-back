@@ -371,6 +371,7 @@ class PackageService
         $used = $teacher->packages()
             ->where('is_flexible', true)
             ->whereIn('status', self::FLEXIBLE_QUOTA_STATUSES)
+            ->whereNull('teacher_deleted_at') // حذفها المعلم — معطّلة لكنها لا تستهلك من سقفه
             ->count();
 
         return ['limit' => $limit, 'used' => $used, 'remaining' => max(0, $limit - $used)];
@@ -567,6 +568,41 @@ class PackageService
     }
 
     /**
+     * حذف من شاشة المالك — بطريقتين حسب وجود حجوزات:
+     * - بلا أي حجز قط (ولا حتى محذوف ناعماً): حذف ناعم.
+     * - عليها حجوزات: لا حذف، لأن علاقة Booking::package() لا تحمل withTrashed فالحذف
+     *   يكسر الجلسات والمستحقات والتقارير — بل تعطيل (active/full → disabled) مع
+     *   teacher_deleted_at فتختفي من قائمة المعلم. تبقى كأي معطّلة: لا حجوزات جديدة،
+     *   والمشترك الحالي يكمل جلساته ويمكنه التمديد. بلا شرط الجلسات الوشيكة الذي على disable()
+     *   (قرار عمل): الحذف لا يلغي أي جلسة، فالجارية والقريبة تُعقد كالمعتاد.
+     */
+    public function delete(Package $package, User $user): void
+    {
+        if (! $package->bookings()->withTrashed()->exists()) {
+            $package->delete();
+
+            $this->audit('package.deleted', $package, $package->only(['title', 'status']), [], null, $user->id);
+
+            return;
+        }
+
+        if ($package->teacher_deleted_at !== null) {
+            throw ValidationException::withMessages([
+                'package' => ['هذه الباقة محذوفة مسبقاً'],
+            ]);
+        }
+
+        $old = $package->only(['status', 'teacher_deleted_at']);
+
+        $package->update([
+            'status' => in_array($package->status, ['active', 'full'], true) ? 'disabled' : $package->status,
+            'teacher_deleted_at' => now(),
+        ]);
+
+        $this->audit('package.deleted_by_teacher', $package, $old, $package->only(['status', 'teacher_deleted_at']), null, $user->id);
+    }
+
+    /**
      * عكس disable() — لا حاجة لفحص جلسات هنا: الباقة المعطّلة أصلاً غير قابلة
      * للحجز (isBookable/scopeBookable يشترطان status='active')، فلا جلسات
      * جديدة قد تنشأ عليها وهي معطّلة لتُفحَص.
@@ -576,6 +612,13 @@ class PackageService
         if ($package->status !== 'disabled') {
             throw ValidationException::withMessages([
                 'status' => ['يمكن إعادة التفعيل فقط لباقة معطّلة'],
+            ]);
+        }
+
+        // حذفها المعلم (PackageService::delete) — تفعيلها يجعلها نشطة وهي مخفية من قائمته
+        if ($package->teacher_deleted_at !== null) {
+            throw ValidationException::withMessages([
+                'status' => ['لا يمكن إعادة تفعيل باقة حذفها المعلم'],
             ]);
         }
 
