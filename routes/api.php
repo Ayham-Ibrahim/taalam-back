@@ -43,6 +43,7 @@ use App\Http\Controllers\Report\AcademicSupportFinanceReportController;
 use App\Http\Controllers\Report\GrowthReportController;
 use App\Http\Controllers\Report\PlatformNetProfitReportController;
 use App\Http\Controllers\Report\StudentsLocationReportController;
+use App\Http\Controllers\Report\TeachersLocationReportController;
 use App\Http\Controllers\Report\StudentsReportController;
 use App\Http\Controllers\Report\TeacherSessionsReportController;
 use App\Http\Controllers\Reschedule\RescheduleRequestController;
@@ -482,6 +483,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('reports/students-location/export', [StudentsLocationReportController::class, 'export']);
     Route::get('reports/students-location/students', [StudentsLocationReportController::class, 'students']);
     Route::get('reports/students-location', [StudentsLocationReportController::class, 'index']);
+    // تقرير التسويق للمعلمين: الدولة × المنهج/المادة
+    Route::get('reports/teachers-location/export', [TeachersLocationReportController::class, 'export']);
+    Route::get('reports/teachers-location/teachers', [TeachersLocationReportController::class, 'teachers']);
+    Route::get('reports/teachers-location', [TeachersLocationReportController::class, 'index']);
     Route::get('reports/students/export', [StudentsReportController::class, 'export']);
     Route::get('reports/students', [StudentsReportController::class, 'index']);
 
