@@ -567,6 +567,25 @@ class PackageService
     }
 
     /**
+     * حذف ناعم — مسموح فقط لباقة لم يُنشأ عليها أي حجز قط (ولا حتى محذوف ناعماً):
+     * علاقة Booking::package() لا تحمل withTrashed، فحذف باقة لها حجوزات يكسر
+     * الجلسات والمستحقات والتقارير التي تقرأ booking->package. الباقة التي لها
+     * اشتراك تُعطَّل (disable) بدلاً من ذلك.
+     */
+    public function delete(Package $package, User $user): void
+    {
+        if ($package->bookings()->withTrashed()->exists()) {
+            throw ValidationException::withMessages([
+                'package' => ['لا يمكن حذف باقة عليها حجوزات — يمكنك تعطيلها بدلاً من ذلك.'],
+            ]);
+        }
+
+        $package->delete();
+
+        $this->audit('package.deleted', $package, $package->only(['title', 'status']), [], null, $user->id);
+    }
+
+    /**
      * عكس disable() — لا حاجة لفحص جلسات هنا: الباقة المعطّلة أصلاً غير قابلة
      * للحجز (isBookable/scopeBookable يشترطان status='active')، فلا جلسات
      * جديدة قد تنشأ عليها وهي معطّلة لتُفحَص.

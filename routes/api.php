@@ -267,6 +267,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('packages/flexible-quota', [PackageController::class, 'flexibleQuota']); // قبل packages/{package}
     Route::get('packages/{package}', [PackageController::class, 'show']);
     Route::put('packages/{package}', [PackageController::class, 'update']);
+    Route::delete('packages/{package}', [PackageController::class, 'destroy']);
     Route::put('packages/{package}/schedules', [PackageController::class, 'updateSchedules']);
     Route::put('packages/{package}/details', [PackageController::class, 'updateApproved']);
     Route::post('packages/{package}/price-change/approve', [PackageController::class, 'approvePriceChange']);

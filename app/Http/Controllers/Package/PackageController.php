@@ -50,6 +50,8 @@ class PackageController extends Controller
                 'pending_teacher_price', 'price_change_requested_at', 'price_change_rejection_reason',
             ])
             ->with(['teacher:id,user_id,teacher_type', 'teacher.user:id,name', 'subject:id,name_ar', 'curricula:id,name_ar', 'schedules'])
+            // can_delete بالـ Resource — نفس شرط PackageService::delete (حتى الحجوزات المحذوفة ناعماً)
+            ->withExists(['bookings as has_bookings' => fn ($q) => $q->withTrashed()])
             ->when(! $user->isAdmin(), fn ($q) => $q->whereHas('teacher', fn ($t) => $t->where('user_id', $user->id)))
             ->when(
                 $user->isAdmin() && $request->filled('owner'),
@@ -398,6 +400,15 @@ class PackageController extends Controller
         $package = $this->packageService->enable($package);
 
         return $this->success($this->resourceFor($package, $request->user()), 'تمت إعادة تفعيل الباقة');
+    }
+
+    public function destroy(Request $request, Package $package)
+    {
+        $this->authorize('delete', $package);
+
+        $this->packageService->delete($package, $request->user());
+
+        return $this->success(null, 'تم حذف الباقة');
     }
 
     public function approve(ApprovePackageRequest $request, Package $package)
