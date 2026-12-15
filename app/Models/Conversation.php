@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Services\SettingsService;
+use App\Support\ChatAcknowledgement;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -21,6 +23,16 @@ class Conversation extends Model
         'blocked_by',
         'blocked_at',
         'last_message_at',
+        'unread_since',
+        'unread_reminder_sent_at',
+        'unread_alert_sent_at',
+    ];
+
+    /** تُفرَّغ عند قراءة مقدّم الخدمة أو رده أو الحظر — راجع ChatUnreadMonitorService */
+    public const UNREAD_TRACKING_RESET = [
+        'unread_since' => null,
+        'unread_reminder_sent_at' => null,
+        'unread_alert_sent_at' => null,
     ];
 
     protected function casts(): array
@@ -28,7 +40,65 @@ class Conversation extends Model
         return [
             'blocked_at' => 'datetime',
             'last_message_at' => 'datetime',
+            'unread_since' => 'datetime',
+            'unread_reminder_sent_at' => 'datetime',
+            'unread_alert_sent_at' => 'datetime',
         ];
+    }
+
+    /**
+     * انتهاء دفعة الرسائل غير المقروءة (قراءة المعلم أو رده أو الحظر يغيّر unread_since) يُغلق
+     * تنبيهاتها المفتوحة في صفحة "تنبيهات" الأدمن. التحديثات الجماعية (Query Builder) لا تمر من
+     * هنا — لا يضبط بها unread_since إلا هذا الموديل نفسه.
+     */
+    protected static function booted(): void
+    {
+        static::updated(function (Conversation $conversation) {
+            if (! $conversation->wasChanged('unread_since') || $conversation->getOriginal('unread_since') === null) {
+                return;
+            }
+
+            ChatUnreadAlert::query()
+                ->where('conversation_id', $conversation->id)
+                ->open()
+                ->update([
+                    'resolved_at' => now(),
+                    'resolution' => $conversation->wasChanged('status') && ! $conversation->isActive()
+                        ? ChatUnreadAlert::RESOLUTION_BLOCKED
+                        : ChatUnreadAlert::RESOLUTION_READ,
+                ]);
+        });
+    }
+
+    /**
+     * يعيد unread_since لأقدم رسالة طالب لم يقرأها مقدّم الخدمة (أو يصفّره إن لم يبقَ شيء)،
+     * بعد آخر رسالة لمقدّم الخدمة فقط: رده يعني أنه اطّلع على ما قبله وإن بقي read_at فارغاً
+     * (إرسال عبر API بلا markRead). رسائل الشكر/التأكيد (ChatAcknowledgement) لا تُحسب، ولا
+     * الأقدم من إطلاق المتابعة (chat_unread_tracking_started_at). تغيّر أقدم رسالة = دفعة
+     * جديدة، فتُصفَّر علامات التنبيه.
+     */
+    public function refreshUnreadTracking(): void
+    {
+        $lastProviderMessageId = $this->messages()->withTrashed()->where('sender_id', $this->provider_user_id)->max('id');
+        $trackingStartedAt = app(SettingsService::class)->get('chat_unread_tracking_started_at');
+
+        $acknowledgement = app(ChatAcknowledgement::class);
+        $oldestUnread = $this->messages()
+            ->where('type', Message::TYPE_TEXT)
+            ->where('sender_id', $this->student_user_id)
+            ->whereNull('read_at')
+            ->when($lastProviderMessageId, fn ($q) => $q->where('id', '>', $lastProviderMessageId))
+            ->when($trackingStartedAt, fn ($q) => $q->where('created_at', '>=', $trackingStartedAt))
+            ->orderBy('id')
+            ->get(['id', 'body', 'created_at'])
+            ->first(fn (Message $message) => ! $acknowledgement->isAcknowledgement($message->body))
+            ?->created_at;
+
+        if ($oldestUnread === null) {
+            $this->update(self::UNREAD_TRACKING_RESET);
+        } elseif (! $this->unread_since?->eq($oldestUnread)) {
+            $this->update(['unread_since' => $oldestUnread] + self::UNREAD_TRACKING_RESET);
+        }
     }
 
     public function studentUser()

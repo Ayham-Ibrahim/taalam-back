@@ -7,6 +7,7 @@ use App\Http\Controllers\Accountant\AccountantController;
 use App\Http\Controllers\Admin\AdminConversationController;
 use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AuditLogController;
+use App\Http\Controllers\Admin\ChatUnreadAlertController;
 use App\Http\Controllers\Admin\ImportBatchController;
 use App\Http\Controllers\Admin\NotificationLogController;
 use App\Http\Controllers\Admin\SettingsController;
@@ -538,6 +539,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('admin/hero-images/{heroImage}/reorder', [HeroImageController::class, 'reorder']);
     Route::get('admin/audit-log', [AuditLogController::class, 'index']);
     Route::get('admin/notification-logs', [NotificationLogController::class, 'index']);
+    Route::get('admin/chat-unread-alerts', [ChatUnreadAlertController::class, 'index']);
+    Route::get('admin/chat-unread-alerts/{alert}', [ChatUnreadAlertController::class, 'show']);
 
     Route::get('import-batches', [ImportBatchController::class, 'index']);
     Route::get('import-batches/{importBatch}', [ImportBatchController::class, 'show']);

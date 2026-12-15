@@ -47,6 +47,13 @@ class UpdateSettingRequest extends FormRequest
                         return;
                     }
 
+                    if (in_array($this->route('key'), ['chat_quiet_hours_start', 'chat_quiet_hours_end'], true)
+                        && (filter_var($value, FILTER_VALIDATE_INT) === false || (int) $value < 0 || (int) $value > 23)) {
+                        $fail('الساعة يجب أن تكون رقماً صحيحاً بين 0 و23.');
+
+                        return;
+                    }
+
                     if ($this->route('key') === 'contact_email' && ! filter_var($value, FILTER_VALIDATE_EMAIL)) {
                         $fail('يرجى إدخال بريد إلكتروني صحيح.');
                     }

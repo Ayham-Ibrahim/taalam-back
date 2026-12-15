@@ -6,10 +6,11 @@ use App\Jobs\EscalateRescheduleRequestsJob;
 use App\Jobs\ExpireStaleBookingsJob;
 use App\Jobs\FetchSessionRecordingsJob;
 use App\Jobs\PrewarmBbbRoomsJob;
+use App\Jobs\SendChatUnreadAlertsJob;
 use App\Jobs\SendSessionQualityRatingRequestsJob;
+use App\Jobs\SendSessionRemindersJob;
 use App\Jobs\SendSubscriptionEndedEmailsJob;
 use App\Jobs\SendSubscriptionEndingSoonNotificationsJob;
-use App\Jobs\SendSessionRemindersJob;
 use App\Models\Booking;
 use App\Models\PhoneVerification;
 use App\Models\Student;
@@ -162,6 +163,9 @@ Schedule::job(new SendSubscriptionEndedEmailsJob)->everyFiveMinutes();
 
 // بقيت جلسة واحدة في اشتراك الطالب: إشعار لكل الأدمنز (جرس + بريد) للتواصل معه للتجديد.
 Schedule::job(new SendSubscriptionEndingSoonNotificationsJob)->everyFiveMinutes();
+
+// رسالة طالب لم يقرأها المعلم: تذكير للمعلم/الداعم بعد chat_unread_reminder_hours، ثم تنبيه للأدمن بعد chat_unread_admin_alert_hours.
+Schedule::job(new SendChatUnreadAlertsJob)->everyFiveMinutes();
 
 // شبكة أمان: إنشاء غرفة BBB لأي جلسة مدفوعة قادمة بقيت بلا رابط انضمام لأي سبب.
 Schedule::job(new CreateMissingBbbRoomsJob)->everyFiveMinutes();

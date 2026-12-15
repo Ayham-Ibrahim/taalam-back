@@ -12,6 +12,7 @@ use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\User;
 use App\Notifications\NewChatMessage;
+use App\Support\ChatAcknowledgement;
 use App\Traits\BroadcastsAfterCommit;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -31,7 +32,10 @@ class MessageService
      */
     private const OFFLINE_NOTIFICATION_DELAY_SECONDS = 60;
 
-    public function __construct(private readonly ConversationService $conversations) {}
+    public function __construct(
+        private readonly ConversationService $conversations,
+        private readonly ChatAcknowledgement $acknowledgement,
+    ) {}
 
     public function send(Conversation $conversation, User $sender, string $body): Message
     {
@@ -55,7 +59,16 @@ class MessageService
                 'body' => $body,
             ]);
 
-            $conversation->update(['last_message_at' => $message->created_at]);
+            // متابعة الرسائل غير المقروءة (ChatUnreadMonitorService): أول رسالة طالب غير مقروءة
+            // تبدأ العدّ — إلا الشكر/التأكيد — ورد مقدّم الخدمة يصفّره (رد = اطّلع) كما تصفّره قراءته (markRead)
+            $updates = ['last_message_at' => $message->created_at];
+            if ($sender->id === (int) $conversation->provider_user_id) {
+                $updates += Conversation::UNREAD_TRACKING_RESET;
+            } elseif ($conversation->unread_since === null && ! $this->acknowledgement->isAcknowledgement($body)) {
+                $updates['unread_since'] = $message->created_at;
+            }
+
+            $conversation->update($updates);
 
             return $message;
         });
@@ -86,6 +99,12 @@ class MessageService
             ]);
 
             $message->update(['body' => $body, 'edited_at' => now()]);
+
+            // تعديل "شكراً" إلى سؤال (أو العكس) يغيّر ما ينتظر قراءة المعلم
+            $conversation = $message->conversation;
+            if ((int) $message->sender_id === (int) $conversation->student_user_id) {
+                $conversation->refreshUnreadTracking();
+            }
         });
 
         $this->broadcastAfterCommit(new MessageUpdated($message));
@@ -125,6 +144,10 @@ class MessageService
             ->whereNull('read_at')
             ->where('created_at', '<=', $readAt)
             ->update(['read_at' => $readAt]);
+
+        if ($reader->id === (int) $conversation->provider_user_id && $conversation->unread_since !== null) {
+            $conversation->refreshUnreadTracking();
+        }
 
         if ($count > 0) {
             $this->broadcastAfterCommit(new MessagesRead($conversation->id, $reader->id, $readAt->toIso8601String()));

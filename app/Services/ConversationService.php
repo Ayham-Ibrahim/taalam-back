@@ -131,10 +131,12 @@ class ConversationService
             throw ValidationException::withMessages(['status' => ['المحادثة محظورة بالفعل']]);
         }
 
+        // تصفير متابعة غير المقروء: لا يُنبَّه عن رسالة قبل الحظر فور رفعه
         $conversation->update([
             'status' => Conversation::STATUS_BLOCKED,
             'blocked_by' => $admin->id,
             'blocked_at' => now(),
+            ...Conversation::UNREAD_TRACKING_RESET,
         ]);
 
         $this->audit('conversation.blocked', $conversation, ['status' => Conversation::STATUS_ACTIVE], [
