@@ -386,7 +386,12 @@ class AuthService
             unset($updates['phone']);
         }
 
-        // يصل فقط لطالب بلا بريد (UpdateMyProfileRequest) — فراغه لا يغيّر شيئاً
+        // إعدادات الطالب لم تعد تُرسل واتساب — غيابه لا يمسح القيمة المحفوظة
+        if (! array_key_exists('whatsapp', $data)) {
+            unset($updates['whatsapp']);
+        }
+
+        // يصل فقط لمن يدخل برقمه (UpdateMyProfileRequest) — فراغه لا يمسح البريد القائم
         if (filled($data['email'] ?? null)) {
             $updates['email'] = $data['email'];
         }

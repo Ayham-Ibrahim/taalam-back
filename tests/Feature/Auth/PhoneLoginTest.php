@@ -361,6 +361,46 @@ class PhoneLoginTest extends TestCase
         $this->assertSame('+971501234567', $student->fresh()->phone);
     }
 
+    /** إعدادات الطالب: بريد اختياري بدل واتساب — يُحفظ في users، وإغفال واتساب لا يمسحه */
+    public function test_student_without_email_adds_one_from_settings_and_whatsapp_is_kept(): void
+    {
+        $student = User::factory()->student()->create([
+            'phone' => '+971501234567', 'email' => null, 'whatsapp' => '+971509999999',
+        ]);
+
+        $this->actingAs($student)
+            ->putJson('/api/me/profile', ['name' => 'طالب', 'email' => 'student@example.com', 'gender' => 'male'])
+            ->assertOk()
+            ->assertJsonPath('data.email', 'student@example.com');
+
+        $this->assertDatabaseHas('users', [
+            'id' => $student->id,
+            'email' => 'student@example.com',
+            'whatsapp' => '+971509999999',
+            'phone' => '+971501234567',
+        ]);
+
+        // يعدّله لاحقاً، وإرسال بريده نفسه ليس تكراراً، والفراغ لا يمسحه
+        $this->actingAs($student->fresh())
+            ->putJson('/api/me/profile', ['name' => 'طالب', 'email' => 'other@example.com'])
+            ->assertOk();
+        $this->assertSame('other@example.com', $student->fresh()->email);
+
+        $this->actingAs($student->fresh())
+            ->putJson('/api/me/profile', ['name' => 'طالب', 'email' => 'other@example.com'])
+            ->assertOk();
+
+        $this->actingAs($student->fresh())->putJson('/api/me/profile', ['name' => 'طالب', 'email' => null])->assertOk();
+        $this->assertSame('other@example.com', $student->fresh()->email);
+
+        // بريد حساب آخر مرفوض
+        User::factory()->create(['email' => 'taken@example.com']);
+        $this->actingAs($student->fresh())
+            ->putJson('/api/me/profile', ['name' => 'طالب', 'email' => 'taken@example.com'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('email');
+    }
+
     public function test_student_changes_the_phone_by_confirming_the_new_number(): void
     {
         $student = User::factory()->student()->create(['phone' => '+971501234567']);
