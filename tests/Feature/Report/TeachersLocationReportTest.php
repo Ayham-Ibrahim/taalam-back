@@ -51,23 +51,28 @@ class TeachersLocationReportTest extends TestCase
 
         // معلم في الدولة أ بحجز مجاني فقط — لا يُعد بائعاً
         $free = $this->teacher($this->countryA, [$this->british]);
+        $free->curricula()->attach($this->american->id); // منهج ملفه يُضاف لمنهج باقته
         $this->booking($free, $this->student(), 'confirmed', 0);
 
         // معلم في الدولة ب باع لنفس الطالب المشترك
         $other = $this->teacher($this->countryB, [$this->british]);
         $this->booking($other, $shared, 'completed', 30);
 
-        // معلم بلا دولة ولا منهج
-        $this->teacher(null, []);
+        // معلم بلا دولة ولا باقة — منهجه ومادته من ملفه
+        $this->teacher(null, [])->curricula()->attach($this->british->id);
+
+        // باقة غير معتمدة (مسودة) لا تُحسب مناهجها، ولا منهج في ملفه — فهو "بدون منهج"
+        $draft = $this->teacher($this->countryB, []);
+        $this->package($draft, 'draft')->curricula()->attach($this->american->id);
 
         $response = $this->as($this->adminToken())->getJson('/api/reports/teachers-location')->assertStatus(200);
 
-        $response->assertJsonPath('data.totals.teachers', 4)
+        $response->assertJsonPath('data.totals.teachers', 5)
             ->assertJsonPath('data.totals.selling', 2)
             ->assertJsonPath('data.totals.running', 1)
             ->assertJsonPath('data.totals.students', 2) // الطالب المشترك يُعد مرة
             ->assertJsonPath('data.totals.withoutLocation', 1)
-            ->assertJsonPath('data.totals.conversionRate', 50);
+            ->assertJsonPath('data.totals.conversionRate', 40);
         $this->assertEquals(260, $response->json('data.totals.revenue'));
 
         $a = collect($response->json('data.byLocation'))->firstWhere('country', 'دولة أ');
@@ -79,19 +84,27 @@ class TeachersLocationReportTest extends TestCase
 
         // المعلم يُعد في كل منهج له
         $british = collect($response->json('data.byCurriculum'))->firstWhere('curriculum', 'بريطاني');
-        $this->assertSame(3, $british['teachers']);
+        $this->assertSame(4, $british['teachers']);
         $this->assertSame(2, $british['selling']);
         $american = collect($response->json('data.byCurriculum'))->firstWhere('curriculum', 'أمريكي');
-        $this->assertSame(1, $american['teachers']);
+        $this->assertSame(2, $american['teachers']); // $seller من باقته و$free من ملفه — لا صاحب المسودة
         $this->assertSame(1, collect($response->json('data.byCurriculum'))->firstWhere('curriculumId', null)['teachers']);
 
-        $this->assertSame(3, collect($response->json('data.bySubject'))->firstWhere('subject', 'رياضيات')['teachers']);
+        // 3 من باقاتهم و2 من ملفهم
+        $this->assertSame(5, collect($response->json('data.bySubject'))->firstWhere('subject', 'رياضيات')['teachers']);
+        $this->assertNull(collect($response->json('data.bySubject'))->firstWhere('subjectId', null));
 
         $matrix = $response->json('data.matrix');
         $britishCol = collect($matrix['columns'])->search(fn ($c) => $c['curriculum'] === 'بريطاني');
         $rowA = collect($matrix['rows'])->firstWhere('country', 'دولة أ');
         $this->assertSame(2, $rowA['counts'][$britishCol]);
         $this->assertSame(2, $rowA['total']);
+
+        // الفلتر بنفس القاعدة: الملف أو الباقة
+        $token = $this->adminToken();
+        $this->as($token)->getJson("/api/reports/teachers-location?curriculum_id={$this->british->id}")->assertJsonPath('data.totals.teachers', 4);
+        $this->as($token)->getJson("/api/reports/teachers-location?curriculum_id={$this->american->id}")->assertJsonPath('data.totals.teachers', 2);
+        $this->as($token)->getJson("/api/reports/teachers-location?subject_id={$this->math->id}")->assertJsonPath('data.totals.teachers', 5);
     }
 
     public function test_filters_and_teachers_list(): void
@@ -116,6 +129,7 @@ class TeachersLocationReportTest extends TestCase
         $this->assertSame(1, $row['students']);
         $this->assertEquals(120, $row['revenue']);
         $this->assertSame(['بريطاني'], $row['curricula']);
+        $this->assertSame(['رياضيات'], $row['subjects']);
         $this->assertSame('دولة أ', $row['country']);
 
         $this->as($token)->get('/api/reports/teachers-location/export')->assertStatus(200);
@@ -136,9 +150,10 @@ class TeachersLocationReportTest extends TestCase
             'status' => 'verified',
             'country_id' => $country?->id,
         ]);
-        $teacher->curricula()->attach(collect($curricula)->pluck('id'));
+        // مادة الملف تُضاف لمادة الباقة (subject_id)
+        $teacher->subjects()->attach($this->math->id);
         if ($curricula) {
-            $teacher->subjects()->attach($this->math->id);
+            $this->package($teacher)->curricula()->attach(collect($curricula)->pluck('id'));
         }
 
         return $teacher;
@@ -151,20 +166,7 @@ class TeachersLocationReportTest extends TestCase
 
     private function booking(Teacher $teacher, Student $student, string $status, float $amount): Booking
     {
-        $package = Package::create([
-            'teacher_id' => $teacher->id,
-            'title' => 'باقة',
-            'subject_id' => $this->math->id,
-            'session_format' => 'individual',
-            'capacity' => 1,
-            'sessions_count' => 4,
-            'teacher_price' => 100,
-            'platform_margin_percent' => 60,
-            'student_price' => 160,
-            'platform_revenue' => 60,
-            'status' => 'active',
-            'approved_at' => now(),
-        ]);
+        $package = $this->package($teacher);
 
         return Booking::create([
             'reference' => 'BK-'.strtoupper(uniqid()),
@@ -178,6 +180,24 @@ class TeachersLocationReportTest extends TestCase
             'sessions_total' => 4,
             'sessions_remaining' => 4,
             'status' => $status,
+        ]);
+    }
+
+    private function package(Teacher $teacher, string $status = 'active'): Package
+    {
+        return Package::create([
+            'teacher_id' => $teacher->id,
+            'title' => 'باقة',
+            'subject_id' => $this->math->id,
+            'session_format' => 'individual',
+            'capacity' => 1,
+            'sessions_count' => 4,
+            'teacher_price' => 100,
+            'platform_margin_percent' => 60,
+            'student_price' => 160,
+            'platform_revenue' => 60,
+            'status' => $status,
+            'approved_at' => now(),
         ]);
     }
 

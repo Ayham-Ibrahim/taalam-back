@@ -17,7 +17,7 @@ class TeachersLocationReportExport implements WithMultipleSheets
     private const STATUS_LABELS = [
         'created' => 'منشأ',
         'invited' => 'مدعو',
-        'active_unverified' => 'نشط غير موثق',
+        'active_unverified' => 'غير موثق',
         'pending_verification' => 'بانتظار التوثيق',
         'verified' => 'موثق',
         'suspended' => 'معلّق',
