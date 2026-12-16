@@ -292,15 +292,8 @@ class TeacherService
         return $teacher->fresh(['subjects', 'curricula', 'languages', 'majors', 'user']);
     }
 
-    /** يُرفَض بعد الحد الأقصى (Teacher::MAX_VIDEOS) — لا حذف تلقائي للأقدم، على المعلم/الأدمن حذف واحد أولاً */
     public function addVideo(Teacher $teacher, array $data): TeacherVideo
     {
-        if ($teacher->videos()->count() >= Teacher::MAX_VIDEOS) {
-            throw ValidationException::withMessages([
-                'videos' => ['لا يمكن إضافة أكثر من '.Teacher::MAX_VIDEOS.' فيديوهات — احذف فيديواً قديماً أولاً.'],
-            ]);
-        }
-
         $video = $teacher->videos()->create([
             'youtube_id' => $data['youtube_id'],
             'title' => $data['title'] ?? null,
