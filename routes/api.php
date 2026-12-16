@@ -7,6 +7,7 @@ use App\Http\Controllers\Accountant\AccountantController;
 use App\Http\Controllers\Admin\AdminConversationController;
 use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AuditLogController;
+use App\Http\Controllers\Admin\ChatUnreadAlertController;
 use App\Http\Controllers\Admin\ImportBatchController;
 use App\Http\Controllers\Admin\NotificationLogController;
 use App\Http\Controllers\Admin\SettingsController;
@@ -43,6 +44,7 @@ use App\Http\Controllers\Report\AcademicSupportFinanceReportController;
 use App\Http\Controllers\Report\GrowthReportController;
 use App\Http\Controllers\Report\PlatformNetProfitReportController;
 use App\Http\Controllers\Report\StudentsLocationReportController;
+use App\Http\Controllers\Report\TeachersLocationReportController;
 use App\Http\Controllers\Report\StudentsReportController;
 use App\Http\Controllers\Report\TeacherSessionsReportController;
 use App\Http\Controllers\Reschedule\RescheduleRequestController;
@@ -268,6 +270,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('packages/flexible-quota', [PackageController::class, 'flexibleQuota']); // قبل packages/{package}
     Route::get('packages/{package}', [PackageController::class, 'show']);
     Route::put('packages/{package}', [PackageController::class, 'update']);
+    Route::delete('packages/{package}', [PackageController::class, 'destroy']);
     Route::put('packages/{package}/schedules', [PackageController::class, 'updateSchedules']);
     Route::put('packages/{package}/details', [PackageController::class, 'updateApproved']);
     Route::post('packages/{package}/price-change/approve', [PackageController::class, 'approvePriceChange']);
@@ -481,6 +484,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('reports/students-location/export', [StudentsLocationReportController::class, 'export']);
     Route::get('reports/students-location/students', [StudentsLocationReportController::class, 'students']);
     Route::get('reports/students-location', [StudentsLocationReportController::class, 'index']);
+    // تقرير التسويق للمعلمين: الدولة × المنهج/المادة
+    Route::get('reports/teachers-location/export', [TeachersLocationReportController::class, 'export']);
+    Route::get('reports/teachers-location/teachers', [TeachersLocationReportController::class, 'teachers']);
+    Route::get('reports/teachers-location', [TeachersLocationReportController::class, 'index']);
     Route::get('reports/students/export', [StudentsReportController::class, 'export']);
     Route::get('reports/students', [StudentsReportController::class, 'index']);
 
@@ -532,6 +539,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('admin/hero-images/{heroImage}/reorder', [HeroImageController::class, 'reorder']);
     Route::get('admin/audit-log', [AuditLogController::class, 'index']);
     Route::get('admin/notification-logs', [NotificationLogController::class, 'index']);
+    Route::get('admin/chat-unread-alerts', [ChatUnreadAlertController::class, 'index']);
+    Route::get('admin/chat-unread-alerts/{alert}', [ChatUnreadAlertController::class, 'show']);
 
     Route::get('import-batches', [ImportBatchController::class, 'index']);
     Route::get('import-batches/{importBatch}', [ImportBatchController::class, 'show']);

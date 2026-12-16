@@ -57,6 +57,12 @@ class PackagePolicy
         return $user->isAdmin() || (! $package->isCampaign() && $user->loadMissing('teacher')->teacher?->id === $package->teacher_id);
     }
 
+    /** باقة الحملة يحذفها الأدمن وحده — نفس قاعدة التعطيل */
+    public function delete(User $user, Package $package): bool
+    {
+        return $user->isAdmin() || (! $package->isCampaign() && $user->loadMissing('teacher')->teacher?->id === $package->teacher_id);
+    }
+
     public function approve(User $user): bool
     {
         return $user->isAdmin();

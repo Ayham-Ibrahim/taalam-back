@@ -25,9 +25,10 @@ class UpdateMyProfileRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:150'],
             'phone' => [...$phoneFormat, new UniquePhone($this->user()->id), new PhoneUnchangedWhenLoginByPhone($this->user())],
-            // طالب أو معلم سجّل برقمه بلا بريد يضيفه من ملفه مرة واحدة — تغيير بريد قائم ليس من هذا المسار
-            'email' => app(PhoneOtpService::class)->logsInByPhone($this->user()) && $this->user()->email === null && ! $this->user()->isSiblingAccount()
-                ? ['nullable', 'email', 'max:150', 'unique:users,email']
+            // من يدخل برقمه يضيف بريد التواصل أو يعدّله من إعداداته (ليس وسيلة دخوله، فلا تحقق برمز) —
+            // حساب الأخ يستعمل بريد الأساسي، ومن يدخل بالبريد لا يغيّره من هنا
+            'email' => app(PhoneOtpService::class)->logsInByPhone($this->user()) && ! $this->user()->isSiblingAccount()
+                ? ['nullable', 'email', 'max:150', Rule::unique('users', 'email')->ignore($this->user()->id)]
                 : ['exclude'],
             'whatsapp' => $phoneFormat,
             'gender' => ['nullable', Rule::in(['male', 'female'])],
