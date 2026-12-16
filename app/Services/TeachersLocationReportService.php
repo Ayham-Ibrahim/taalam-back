@@ -15,8 +15,9 @@ use Illuminate\Support\Facades\DB;
 /**
  * تقرير التسويق للمعلمين — مقابل StudentsLocationReportService: توزيع المعلمين حسب الدولة × المنهج،
  * والمادة والنوع والحالة. على البيانات الموجودة فقط: المعلم له دولة (teachers.country_id) بلا ولاية،
- * ومناهجه ومواده من ملفه (teacher_curriculum / teacher_subject) — وهي متعددة، فالمعلم يُعد في كل
- * منهج/مادة له، ومجموع تلك الصفوف لا يساوي عدد المعلمين. أرقام صف المنهج/المادة أرقام معلميه الكلية.
+ * ومناهجه ومواده اتحادُ ما في ملفه (teacher_curriculum / teacher_subject) وما في باقاته ودوراته
+ * المعتمدة (package_curriculum / course_curriculum، وsubject_id فيهما). وهي متعددة، فالمعلم يُعد في كل منهج/مادة له، ومجموع تلك الصفوف لا يساوي عدد المعلمين.
+ * أرقام صف المنهج/المادة أرقام معلميه الكلية.
  *
  * لكل مجموعة: عدد المعلمين، من باع فعلاً (حجز باقة أو اشتراك دورة مدفوع بمبلغ > 0)، من يدرّس حالياً
  * (حجز جارٍ — StudentsLocationReportService::runningCondition — أو اشتراك دورة confirmed/in_progress
@@ -34,6 +35,11 @@ class TeachersLocationReportService
 
     private const RUNNING_ENROLLMENT_STATUSES = ['confirmed', 'in_progress'];
 
+    /** الباقات/الدورات المعتمدة — مصدر مناهج المعلم ومواده مع ملفه */
+    private const APPROVED_PACKAGE_STATUSES = ['active', 'full'];
+
+    private const APPROVED_COURSE_STATUSES = ['active', 'full', 'in_progress', 'completed'];
+
     /** قيمة فلتر country_id لمن لم يحدد دولته */
     public const NO_LOCATION = 'none';
 
@@ -49,8 +55,8 @@ class TeachersLocationReportService
             ->get();
         $ids = $teachers->pluck('id');
         $stats = $this->salesStats($ids);
-        $curricula = $this->pivot('teacher_curriculum', 'curriculum_id', $ids);
-        $subjects = $this->pivot('teacher_subject', 'subject_id', $ids);
+        $curricula = $this->offeredCurricula($ids);
+        $subjects = $this->offeredSubjects($ids);
         $names = $this->names();
 
         $byLocation = $this->sumBy($teachers, fn ($t) => [(string) $t->country_id], $stats)
@@ -115,18 +121,18 @@ class TeachersLocationReportService
     public function teachers(array $filters, int $perPage = 25): LengthAwarePaginator
     {
         $page = $this->teachersQuery($filters)->paginate($perPage);
-        $stats = $this->salesStats($page->getCollection()->pluck('id'));
+        $offers = $this->offers($page->getCollection()->pluck('id'));
 
-        return $page->through(fn (Teacher $t) => $this->teacherRow($t, $stats));
+        return $page->through(fn (Teacher $t) => $this->teacherRow($t, $offers));
     }
 
     /** كل المعلمين ضمن الفلاتر بلا صفحات — للتصدير */
     public function allTeachers(array $filters): array
     {
         $teachers = $this->teachersQuery($filters)->get();
-        $stats = $this->salesStats($teachers->pluck('id'));
+        $offers = $this->offers($teachers->pluck('id'));
 
-        return $teachers->map(fn (Teacher $t) => $this->teacherRow($t, $stats))->all();
+        return $teachers->map(fn (Teacher $t) => $this->teacherRow($t, $offers))->all();
     }
 
     private function teachersQuery(array $filters): Builder
@@ -136,14 +142,26 @@ class TeachersLocationReportService
             ->with([
                 'user:id,name,email,phone',
                 'country:id,name_ar',
-                'curricula:id,name_ar',
-                'subjects:id,name_ar',
             ]);
     }
 
-    private function teacherRow(Teacher $t, Collection $stats): array
+    /** مبيعات المعلمين ومناهجهم وموادهم من باقاتهم/دوراتهم المعتمدة — لصفوف قائمة المعلمين */
+    private function offers(Collection $teacherIds): array
     {
-        $s = $stats->get($t->id);
+        return [
+            'stats' => $this->salesStats($teacherIds),
+            'curricula' => $this->offeredCurricula($teacherIds),
+            'subjects' => $this->offeredSubjects($teacherIds),
+            'names' => $this->names(),
+        ];
+    }
+
+    private function teacherRow(Teacher $t, array $offers): array
+    {
+        $s = $offers['stats']->get($t->id);
+        $labels = fn (string $relation) => collect($offers[$relation]->get($t->id, []))
+            ->map(fn ($id) => $offers['names'][$relation][(int) $id] ?? null)
+            ->filter()->sort()->values()->all();
 
         return [
             'teacherId' => $t->id,
@@ -155,8 +173,8 @@ class TeachersLocationReportService
             'city' => $t->city,
             'teacherType' => $t->teacher_type,
             'status' => $t->status,
-            'curricula' => $t->curricula->pluck('name_ar')->sort()->values()->all(),
-            'subjects' => $t->subjects->pluck('name_ar')->sort()->values()->all(),
+            'curricula' => $labels('curricula'),
+            'subjects' => $labels('subjects'),
             'registeredAt' => $t->created_at?->copy()->setTimezone(StudentsReportService::REPORT_TIMEZONE)->toDateString(),
             'isSelling' => (bool) ($s['selling'] ?? false),
             'isTeaching' => (bool) ($s['running'] ?? false),
@@ -203,18 +221,92 @@ class TeachersLocationReportService
             ]);
     }
 
-    /** @return Collection<int, array<int, string>> [teacher_id => مفاتيح العلاقة نصاً] */
-    private function pivot(string $table, string $column, Collection $teacherIds): Collection
+    /**
+     * مناهج المعلم: ما في باقاته ودوراته المعتمدة مع ما في ملفه (teacher_curriculum).
+     *
+     * @return Collection<int, array<int, string>> [teacher_id => معرّفات المناهج نصاً]
+     */
+    private function offeredCurricula(Collection $teacherIds): Collection
     {
         if ($teacherIds->isEmpty()) {
             return collect();
         }
 
-        return DB::table($table)
+        $packages = DB::table('package_curriculum')
+            ->join('packages', 'packages.id', '=', 'package_curriculum.package_id')
+            ->whereIn('packages.teacher_id', $teacherIds)
+            ->whereIn('packages.status', self::APPROVED_PACKAGE_STATUSES)
+            ->whereNull('packages.deleted_at')
+            ->select('packages.teacher_id', 'package_curriculum.curriculum_id');
+
+        $courses = DB::table('course_curriculum')
+            ->join('courses', 'courses.id', '=', 'course_curriculum.course_id')
+            ->whereIn('courses.teacher_id', $teacherIds)
+            ->whereIn('courses.status', self::APPROVED_COURSE_STATUSES)
+            ->whereNull('courses.deleted_at')
+            ->select('courses.teacher_id', 'course_curriculum.curriculum_id');
+
+        return $this->withProfile($packages->union($courses)->get(), 'teacher_curriculum', 'curriculum_id', $teacherIds);
+    }
+
+    /**
+     * مواد المعلم: subject_id في باقاته ودوراته المعتمدة مع ما في ملفه (teacher_subject).
+     *
+     * @return Collection<int, array<int, string>> [teacher_id => معرّفات المواد نصاً]
+     */
+    private function offeredSubjects(Collection $teacherIds): Collection
+    {
+        if ($teacherIds->isEmpty()) {
+            return collect();
+        }
+
+        $packages = DB::table('packages')
             ->whereIn('teacher_id', $teacherIds)
-            ->get(['teacher_id', $column])
+            ->whereIn('status', self::APPROVED_PACKAGE_STATUSES)
+            ->whereNull('deleted_at')
+            ->whereNotNull('subject_id')
+            ->select('teacher_id', 'subject_id');
+
+        $courses = DB::table('courses')
+            ->whereIn('teacher_id', $teacherIds)
+            ->whereIn('status', self::APPROVED_COURSE_STATUSES)
+            ->whereNull('deleted_at')
+            ->whereNotNull('subject_id')
+            ->select('teacher_id', 'subject_id');
+
+        return $this->withProfile($packages->union($courses)->get(), 'teacher_subject', 'subject_id', $teacherIds);
+    }
+
+    /**
+     * يضيف لصفوف الباقات/الدورات صفوفَ ملف المعلم من جدول الربط $table — اتحاد بلا تكرار.
+     *
+     * @return Collection<int, array<int, string>> [teacher_id => المعرّفات نصاً]
+     */
+    private function withProfile(Collection $offered, string $table, string $column, Collection $teacherIds): Collection
+    {
+        $profile = DB::table($table)
+            ->whereIn('teacher_id', $teacherIds)
+            ->get(['teacher_id', $column]);
+
+        return $offered->concat($profile)
             ->groupBy('teacher_id')
-            ->map(fn (Collection $rows) => $rows->pluck($column)->map(fn ($id) => (string) $id)->all());
+            ->map(fn (Collection $rows) => $rows->pluck($column)->map(fn ($id) => (string) $id)->unique()->values()->all());
+    }
+
+    /** للمعلم باقة/دورة معتمدة يحقق منهجها $curricula */
+    private function offersCurriculum(Builder $q, callable $curricula): Builder
+    {
+        return $q->where(fn ($w) => $w
+            ->whereHas('packages', fn ($p) => $p->whereIn('packages.status', self::APPROVED_PACKAGE_STATUSES)->whereHas('curricula', $curricula))
+            ->orWhereHas('courses', fn ($c) => $c->whereIn('courses.status', self::APPROVED_COURSE_STATUSES)->whereHas('curricula', $curricula)));
+    }
+
+    /** للمعلم باقة/دورة معتمدة مادتها $subjectId */
+    private function offersSubject(Builder $q, int $subjectId): Builder
+    {
+        return $q->where(fn ($w) => $w
+            ->whereHas('packages', fn ($p) => $p->whereIn('packages.status', self::APPROVED_PACKAGE_STATUSES)->where('packages.subject_id', $subjectId))
+            ->orWhereHas('courses', fn ($c) => $c->whereIn('courses.status', self::APPROVED_COURSE_STATUSES)->where('courses.subject_id', $subjectId)));
     }
 
     /** مفاتيح المعلم في علاقة متعددة — '' لمن لا منهج/مادة له، فيظهر في صف "بدون" */
@@ -231,8 +323,13 @@ class TeachersLocationReportService
             ->when($filters['country_id'] ?? null, fn ($q, $id) => $id === self::NO_LOCATION
                 ? $q->whereNull('teachers.country_id')
                 : $q->where('teachers.country_id', $id))
-            ->when($filters['curriculum_id'] ?? null, fn ($q, $id) => $q->whereHas('curricula', fn ($c) => $c->where('curricula.id', $id)))
-            ->when($filters['subject_id'] ?? null, fn ($q, $id) => $q->whereHas('subjects', fn ($s) => $s->where('subjects.id', $id)))
+            // نفس قاعدة offeredCurricula/offeredSubjects: في ملفه أو في باقاته/دوراته المعتمدة
+            ->when($filters['curriculum_id'] ?? null, fn ($q, $id) => $q->where(fn ($w) => $w
+                ->whereHas('curricula', fn ($c) => $c->where('curricula.id', $id))
+                ->orWhere(fn ($o) => $this->offersCurriculum($o, fn ($c) => $c->where('curricula.id', $id)))))
+            ->when($filters['subject_id'] ?? null, fn ($q, $id) => $q->where(fn ($w) => $w
+                ->whereHas('subjects', fn ($s) => $s->where('subjects.id', $id))
+                ->orWhere(fn ($o) => $this->offersSubject($o, (int) $id))))
             ->when($filters['teacher_type'] ?? null, fn ($q, $type) => $q->where('teachers.teacher_type', $type))
             ->when($filters['status'] ?? null, fn ($q, $status) => $q->where('teachers.status', $status))
             ->when($filters['from'] ?? null, fn ($q, $from) => $q->where('teachers.created_at', '>=', $dayStart($from)))
