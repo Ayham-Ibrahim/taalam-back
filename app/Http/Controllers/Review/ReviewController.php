@@ -63,6 +63,10 @@ class ReviewController extends Controller
     {
         $reviews = Review::where('teacher_id', $teacher->id)
             ->where('is_hidden', false)
+            // لوحة "تقييمات مميزة" بالأدمن تمرر real_only=1 لإخفاء التقييمات
+            // المُستورَدة يدوياً (is_seeded) عن قائمة الاختيار — العرض العام
+            // لصفحة المعلم نفسه يبقى يعرض الكل كالمعتاد.
+            ->when($request->boolean('real_only'), fn ($q) => $q->where('is_seeded', false))
             ->with('student.user:id,name,avatar_path')
             ->latest()
             ->paginate($request->integer('per_page', 20));

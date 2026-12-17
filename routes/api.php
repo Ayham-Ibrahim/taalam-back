@@ -28,6 +28,7 @@ use App\Http\Controllers\Course\CourseController;
 use App\Http\Controllers\Employee\EmployeeController;
 use App\Http\Controllers\Employee\EmployeePayrollController;
 use App\Http\Controllers\FavoriteController;
+use App\Http\Controllers\FeaturedReviewController;
 use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\HeroImageController;
 use App\Http\Controllers\MetaController;
@@ -202,6 +203,9 @@ Route::get('content', [PageContentController::class, 'index']);
 
 // صور الهيرو العائمة (تجربة محلية) — قراءة عامة، الرفع/الحذف/الترتيب محمي أدناه
 Route::get('hero-images', [HeroImageController::class, 'index']);
+
+// تقييمات مميزة يختارها الأدمن لقسم "ماذا يقول طلابنا" — قراءة عامة، الإدارة محمية أدناه
+Route::get('featured-reviews', [FeaturedReviewController::class, 'index']);
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('dashboard/admin', [AdminDashboardController::class, 'overview']);
@@ -537,6 +541,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('throttle:uploads')->post('admin/hero-images/{heroImage}/update', [HeroImageController::class, 'update']);
     Route::delete('admin/hero-images/{heroImage}', [HeroImageController::class, 'destroy']);
     Route::post('admin/hero-images/{heroImage}/reorder', [HeroImageController::class, 'reorder']);
+    Route::post('admin/featured-reviews', [FeaturedReviewController::class, 'store']);
+    Route::delete('admin/featured-reviews/{featuredReview}', [FeaturedReviewController::class, 'destroy']);
+    Route::post('admin/featured-reviews/{featuredReview}/reorder', [FeaturedReviewController::class, 'reorder']);
     Route::get('admin/audit-log', [AuditLogController::class, 'index']);
     Route::get('admin/notification-logs', [NotificationLogController::class, 'index']);
     Route::get('admin/chat-unread-alerts', [ChatUnreadAlertController::class, 'index']);

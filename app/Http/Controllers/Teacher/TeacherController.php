@@ -74,7 +74,30 @@ class TeacherController extends Controller
                         ->orWhere('email', 'like', "%{$search}%");
                 });
             })
-            ->latest();
+            // has_real_reviews اختياري — نفس مُنتقي "التقييمات المميزة"، يستبعد
+            // معلمين إلهم بس تقييمات مُستورَدة يدوياً (is_seeded) أو بلا تعليق
+            // مكتوب — ما في شي قادر الأدمن يعرضه فعلياً بالقسم
+            ->when(
+                $request->boolean('has_real_reviews'),
+                fn ($q) => $q->whereHas(
+                    'reviews',
+                    fn ($r) => $r->where('is_hidden', false)
+                        ->where('is_seeded', false)
+                        ->whereNotNull('comment')
+                        ->where('comment', '!=', ''),
+                ),
+            )
+            // sort اختياري — يُستخدم حالياً فقط من مُنتقي المعلم بمحرّر "التقييمات المميزة"
+            // بالصفحة الرئيسية (الأعلى تقييماً/الأكثر تقييمات)؛ القائمة العادية تبقى latest()
+            ->when(
+                $request->filled('sort'),
+                fn ($q) => match ($request->string('sort')->value()) {
+                    'rating' => $q->orderByDesc('rating_avg')->orderByDesc('reviews_count'),
+                    'reviews' => $q->orderByDesc('reviews_count')->orderByDesc('rating_avg'),
+                    default => $q->latest(),
+                },
+                fn ($q) => $q->latest(),
+            );
     }
 
     /**
