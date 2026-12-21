@@ -48,6 +48,7 @@ use App\Http\Controllers\Report\StudentsLocationReportController;
 use App\Http\Controllers\Report\TeachersLocationReportController;
 use App\Http\Controllers\Report\StudentsReportController;
 use App\Http\Controllers\Report\TeacherSessionsReportController;
+use App\Http\Controllers\Report\TeacherStudentsReportController;
 use App\Http\Controllers\Reschedule\RescheduleRequestController;
 use App\Http\Controllers\Review\ReviewController;
 use App\Http\Controllers\SeoSettingController;
@@ -512,6 +513,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('reports/teachers-location', [TeachersLocationReportController::class, 'index']);
     Route::get('reports/students/export', [StudentsReportController::class, 'export']);
     Route::get('reports/students', [StudentsReportController::class, 'index']);
+    // طلاب كل معلم: من دفع اشتراكاً عنده خلال فترة بالأشهر — صف لكل (معلم، طالب)
+    Route::get('reports/teacher-students/export', [TeacherStudentsReportController::class, 'export']);
+    Route::get('reports/teacher-students', [TeacherStudentsReportController::class, 'index']);
 
     Route::get('me/reviews', [ReviewController::class, 'myReviews']);
     Route::get('reviews', [ReviewController::class, 'index']);
