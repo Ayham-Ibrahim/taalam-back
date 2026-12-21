@@ -48,6 +48,13 @@ class CourseController extends Controller
                 fn ($q) => $q->where('teacher_id', $request->integer('owner'))
             )
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
+            // بحث نصي (لوحة الأدمن): عنوان الدورة أو اسم المزوّد أو مجالها
+            ->when($request->filled('q'), function ($q) use ($request) {
+                $needle = '%'.trim($request->string('q')).'%';
+                $q->where(fn ($w) => $w->where('title', 'like', $needle)
+                    ->orWhereHas('teacher.user', fn ($u) => $u->where('name', 'like', $needle))
+                    ->orWhereHas('courseField', fn ($f) => $f->where('name_ar', 'like', $needle)));
+            })
             ->latest()
             ->paginate($request->integer('per_page', 20));
 

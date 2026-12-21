@@ -137,15 +137,31 @@ class PackageService
         return $package->fresh(['curricula', 'stages', 'schedules']);
     }
 
+    /**
+     * المسودة والمرفوضة — تعديل المرفوضة يعيدها مسودة ليُصلحها المعلم ويرسلها من جديد،
+     * ويبقى rejection_reason ظاهراً له حتى إعادة الإرسال (submitForApproval يمسحه).
+     */
     public function updateDraft(Package $package, array $data): Package
     {
-        if ($package->status !== 'draft') {
+        if (! in_array($package->status, ['draft', 'rejected'], true)) {
             throw ValidationException::withMessages([
                 'status' => ['هذا النموذج للمسودة فقط — الباقة المعتمدة يُعدَّل عنوانها ووصفها وسعرها وعدد جلساتها من تعديل الباقة المعتمدة'],
             ]);
         }
 
+        $wasRejected = $package->status === 'rejected';
+
         $data = $this->applyFlexibleValues($this->applyTrialPackageValues($data, $package->is_trial), $package->teacher, $package);
+
+        // المرفوضة لا تُحسب من سقف الحرة — عودتها مسودة حرة تستهلك منه من جديد
+        // (applyFlexibleValues لا يفحصه لباقة حرة أصلاً)
+        if ($wasRejected && $data['is_flexible'] && $package->is_flexible) {
+            $this->assertFlexibleQuota($package->teacher);
+        }
+
+        if ($wasRejected) {
+            $data['status'] = 'draft';
+        }
 
         $curriculumIds = $data['curriculum_ids'] ?? null;
         $stageIds = $data['stage_ids'] ?? null;
@@ -355,7 +371,7 @@ class PackageService
         return array_merge($data, ['is_flexible' => true, 'max_sessions' => $max]);
     }
 
-    /** حالات تُحسب من سقف الباقات الحرة — المرفوضة لا تُعدَّل بعد رفضها، والمؤرشفة انتهت */
+    /** حالات تُحسب من سقف الباقات الحرة — المرفوضة خارجه حتى يعدّلها المعلم فتعود مسودة، والمؤرشفة انتهت */
     private const FLEXIBLE_QUOTA_STATUSES = ['draft', 'pending_approval', 'active', 'full', 'disabled'];
 
     /**
@@ -533,13 +549,17 @@ class PackageService
 
     public function submitForApproval(Package $package): Package
     {
+        // المرفوضة لا تُرسل كما هي — تعديلها أولاً يعيدها مسودة (updateDraft)
         if ($package->status !== 'draft') {
             throw ValidationException::withMessages([
-                'status' => ['لا يمكن إرسال الباقة للمراجعة من هذه الحالة'],
+                'status' => [$package->status === 'rejected'
+                    ? 'عدّل الباقة المرفوضة أولاً ثم أرسلها للمراجعة'
+                    : 'لا يمكن إرسال الباقة للمراجعة من هذه الحالة'],
             ]);
         }
 
-        $package->update(['status' => 'pending_approval', 'submitted_at' => now()]);
+        // سبب رفض سابق (مرفوضة عُدّلت فعادت مسودة) يبقى ظاهراً حتى هنا
+        $package->update(['status' => 'pending_approval', 'submitted_at' => now(), 'rejection_reason' => null]);
 
         $this->audit('package.submitted', $package);
 

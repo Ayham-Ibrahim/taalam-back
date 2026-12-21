@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Package;
 use App\Models\User;
+use App\Notifications\PackageRejected;
 use App\Traits\LogsAuditEvents;
 use Illuminate\Validation\ValidationException;
 
@@ -14,6 +15,7 @@ class PackageApprovalService
     public function __construct(
         private readonly PricingService $pricing,
         private readonly SettingsService $settings,
+        private readonly NotificationService $notifications,
     ) {}
 
     public function approve(Package $package, User $admin, float $marginPercent): Package
@@ -68,6 +70,11 @@ class PackageApprovalService
         ]);
 
         $this->audit('package.rejected', $package, $old, ['status' => 'rejected'], $reason);
+
+        $teacherUser = $package->teacher?->user;
+        if ($teacherUser) {
+            $this->notifications->send($teacherUser, new PackageRejected($package), 'package.rejected');
+        }
 
         return $package;
     }

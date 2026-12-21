@@ -7,7 +7,9 @@ use App\Models\Package;
 use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\User;
+use App\Notifications\PackageRejected;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
 class PackageApprovalFlowTest extends TestCase
@@ -173,6 +175,7 @@ class PackageApprovalFlowTest extends TestCase
 
     public function test_admin_can_reject_pending_package_with_reason(): void
     {
+        Notification::fake();
         [$teacher, $teacherToken] = $this->createVerifiedTeacher();
         $subject = Subject::create(['code' => 'phys', 'name_ar' => 'فيزياء', 'education_type' => 'school']);
 
@@ -201,6 +204,13 @@ class PackageApprovalFlowTest extends TestCase
             'rejection_reason' => 'السعر مرتفع جداً',
         ]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'package.rejected']);
+
+        Notification::assertSentTo(
+            $teacher->user,
+            PackageRejected::class,
+            fn (PackageRejected $notification, array $channels) => $channels === ['mail', 'database']
+                && $notification->toArray($teacher->user)['reason'] === 'السعر مرتفع جداً',
+        );
     }
 
     public function test_individual_capacity_must_be_one(): void
@@ -443,6 +453,103 @@ class PackageApprovalFlowTest extends TestCase
         $asTeacher->assertStatus(200);
         $teacherIds = collect($asTeacher->json('data'))->pluck('id');
         $this->assertSame([$packageA->id], $teacherIds->all());
+    }
+
+    /** المرفوضة تُعدَّل فتعود مسودة (ويبقى سبب الرفض ظاهراً) ثم تُرسل للمراجعة فيُمسح السبب */
+    public function test_teacher_can_edit_and_resubmit_a_rejected_package(): void
+    {
+        [$teacher, $teacherToken] = $this->createVerifiedTeacher();
+        $subject = Subject::create(['code' => 'rej-edit', 'name_ar' => 'كيمياء', 'education_type' => 'school']);
+
+        $package = Package::create([
+            'teacher_id' => $teacher->id,
+            'title' => 'باقة كيمياء',
+            'description' => 'وصف',
+            'subject_id' => $subject->id,
+            'session_format' => 'individual',
+            'capacity' => 1,
+            'sessions_count' => 4,
+            'teacher_price' => 200,
+            'status' => 'rejected',
+            'rejection_reason' => 'السعر مرتفع',
+        ]);
+
+        // لا إرسال مباشر للمرفوضة — التعديل أولاً
+        $this->as($teacherToken)->postJson("/api/packages/{$package->id}/submit")
+            ->assertStatus(422)->assertJsonValidationErrors('status');
+
+        $update = $this->as($teacherToken)->putJson("/api/packages/{$package->id}", [
+            'title' => 'باقة كيمياء معدّلة',
+            'description' => 'وصف معدّل',
+            'subject_id' => $subject->id,
+            'session_format' => 'individual',
+            'capacity' => 1,
+            'sessions_count' => 4,
+            'teacher_price' => 120,
+        ]);
+
+        $update->assertStatus(200)->assertJsonPath('data.status', 'draft');
+        $this->assertDatabaseHas('packages', [
+            'id' => $package->id,
+            'status' => 'draft',
+            'teacher_price' => 120,
+            'rejection_reason' => 'السعر مرتفع',
+        ]);
+
+        $this->as($teacherToken)->postJson("/api/packages/{$package->id}/submit")
+            ->assertStatus(200)->assertJsonPath('data.status', 'pending_approval');
+        $this->assertDatabaseHas('packages', ['id' => $package->id, 'status' => 'pending_approval', 'rejection_reason' => null]);
+    }
+
+    public function test_rejected_flexible_package_cannot_return_beyond_the_flexible_quota(): void
+    {
+        [$teacher, $teacherToken] = $this->createVerifiedTeacher();
+        $subject = Subject::create(['code' => 'rej-flex', 'name_ar' => 'أحياء', 'education_type' => 'school']);
+        $base = [
+            'teacher_id' => $teacher->id, 'subject_id' => $subject->id, 'session_format' => 'individual',
+            'capacity' => 1, 'sessions_count' => 2, 'max_sessions' => 6, 'is_flexible' => true, 'teacher_price' => 90,
+        ];
+
+        // السقف الافتراضي باقة حرة واحدة — استهلكتها باقة أخرى بعد رفض الأولى
+        Package::create($base + ['title' => 'حرة أخرى', 'status' => 'draft']);
+        $rejected = Package::create($base + ['title' => 'حرة مرفوضة', 'status' => 'rejected', 'rejection_reason' => 'غير واضحة']);
+
+        $this->as($teacherToken)->putJson("/api/packages/{$rejected->id}", [
+            'title' => 'حرة مرفوضة معدّلة',
+            'description' => 'وصف',
+            'subject_id' => $subject->id,
+            'session_format' => 'individual',
+            'capacity' => 1,
+            'sessions_count' => 2,
+            'is_flexible' => true,
+            'max_sessions' => 6,
+            'teacher_price' => 90,
+        ])->assertStatus(422)->assertJsonValidationErrors('is_flexible');
+        $this->assertDatabaseHas('packages', ['id' => $rejected->id, 'status' => 'rejected']);
+    }
+
+    /** بحث الأدمن على مستوى القاعدة: عنوان الباقة أو اسم المعلم أو المادة — لا يقتصر على الصفحة الأولى */
+    public function test_admin_can_search_packages_by_title_teacher_or_subject(): void
+    {
+        [$teacher] = $this->createVerifiedTeacher();
+        $teacher->user->update(['name' => 'سامر الخطيب']);
+        $math = Subject::create(['code' => 'srch-math', 'name_ar' => 'رياضيات', 'education_type' => 'school']);
+        $physics = Subject::create(['code' => 'srch-phys', 'name_ar' => 'فيزياء', 'education_type' => 'school']);
+
+        $base = ['session_format' => 'individual', 'capacity' => 1, 'sessions_count' => 4, 'teacher_price' => 90, 'status' => 'pending_approval'];
+        $target = Package::create($base + ['teacher_id' => $teacher->id, 'title' => 'رياضيات الصف العاشر', 'subject_id' => $math->id]);
+        $other = Package::create($base + ['teacher_id' => $teacher->id, 'title' => 'باقة ميكانيك', 'subject_id' => $physics->id]);
+
+        [, $adminToken] = $this->createAdmin();
+
+        $byTitle = collect($this->as($adminToken)->getJson('/api/packages?q=الصف العاشر&per_page=1')->json('data'))->pluck('id');
+        $this->assertSame([$target->id], $byTitle->all());
+
+        $bySubject = collect($this->as($adminToken)->getJson('/api/packages?q=فيزياء')->json('data'))->pluck('id');
+        $this->assertSame([$other->id], $bySubject->all());
+
+        $byTeacher = collect($this->as($adminToken)->getJson('/api/packages?q=الخطيب')->json('data'))->pluck('id');
+        $this->assertEqualsCanonicalizing([$target->id, $other->id], $byTeacher->all());
     }
 
     /**
