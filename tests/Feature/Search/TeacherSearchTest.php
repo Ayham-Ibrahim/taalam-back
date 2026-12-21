@@ -4,6 +4,7 @@ namespace Tests\Feature\Search;
 
 use App\Models\Course;
 use App\Models\CourseField;
+use App\Models\Curriculum;
 use App\Models\Language;
 use App\Models\Package;
 use App\Models\Stage;
@@ -203,9 +204,57 @@ class TeacherSearchTest extends TestCase
         $this->assertSame($withinRange->id, $response->json('data.0.id'));
     }
 
-    private function createPackage(Teacher $teacher, Subject $subject, float $studentPrice): Package
+    /** أولاً من لديه باقة واحدة تحقق كل الفلاتر، ثم من يطابق ملفه فقط — مهما كان تقييمه أعلى */
+    public function test_teachers_with_a_matching_package_come_before_profile_only_matches(): void
     {
-        return Package::create([
+        [$math, $physics] = [$this->createSubject(), $this->createSubject()];
+        [$british, $american] = [$this->createCurriculum(), $this->createCurriculum()];
+
+        $withPackage = $this->createTeacher('school', 'verified', ranking: 10);
+        $this->createPackage($withPackage, $math, 100, $american, [9]);
+
+        // ملفه يطابق، وباقتاه متفرقتان: كل فلتر محقَّق بباقة مختلفة لا بباقة واحدة
+        $mixed = $this->createTeacher('school', 'verified', ranking: 90);
+        $mixed->forceFill(['rating_avg' => 5])->save();
+        $mixed->subjects()->attach([$math->id, $physics->id]);
+        $mixed->curricula()->attach([$british->id, $american->id]);
+        $this->createPackage($mixed, $math, 100, $british, [9]);
+        $this->createPackage($mixed, $physics, 100, $american, [9]);
+
+        // نفس الباقات المتفرقة لكن ملفه لا يُعلن شيئاً — لا يظهر إطلاقاً
+        $scattered = $this->createTeacher('school', 'verified', ranking: 95);
+        $this->createPackage($scattered, $math, 100, $british, [9]);
+        $this->createPackage($scattered, $physics, 100, $american, [9]);
+
+        $url = "/api/teachers/search?subject_id={$math->id}&curriculum_id={$american->id}&grade=9";
+        $response = $this->getJson($url)->assertStatus(200);
+
+        $this->assertSame([$withPackage->id, $mixed->id], collect($response->json('data'))->pluck('id')->all());
+        $this->assertSame([true, false], collect($response->json('data'))->pluck('has_matching_package')->all());
+
+        // الأولوية تسري عبر الصفحات لا داخل الصفحة فقط
+        $this->getJson("{$url}&per_page=1&page=1")->assertJsonPath('data.0.id', $withPackage->id)->assertJsonPath('meta.total', 2);
+        $this->getJson("{$url}&per_page=1&page=2")->assertJsonPath('data.0.id', $mixed->id);
+
+        // السعر لا يحققه إلا باقة فعلية
+        $priced = $this->getJson("{$url}&min_price=50")->assertStatus(200);
+        $this->assertSame([$withPackage->id], collect($priced->json('data'))->pluck('id')->all());
+    }
+
+    private function createSubject(): Subject
+    {
+        return Subject::create(['code' => 'ts-'.uniqid('', true), 'name_ar' => 'مادة']);
+    }
+
+    private function createCurriculum(): Curriculum
+    {
+        return Curriculum::create(['code' => 'c-'.uniqid('', true), 'name_ar' => 'منهج']);
+    }
+
+    private function createPackage(Teacher $teacher, Subject $subject, float $studentPrice, ?Curriculum $curriculum = null, ?array $grades = null): Package
+    {
+        $package = Package::create([
+            'grades' => $grades,
             'teacher_id' => $teacher->id,
             'title' => 'باقة',
             'subject_id' => $subject->id,
@@ -219,6 +268,12 @@ class TeacherSearchTest extends TestCase
             'status' => 'active',
             'approved_at' => now(),
         ]);
+
+        if ($curriculum) {
+            $package->curricula()->attach($curriculum->id);
+        }
+
+        return $package;
     }
 
     private function createCourse(Teacher $teacher, string $status): Course

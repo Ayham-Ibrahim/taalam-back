@@ -12,4 +12,9 @@ class Curriculum extends Model
     {
         return ['is_active' => 'boolean'];
     }
+
+    public function gradeSubjects()
+    {
+        return $this->hasMany(CurriculumGradeSubject::class);
+    }
 }

@@ -7,9 +7,11 @@ use App\Models\AvailabilitySlot;
 use App\Models\Booking;
 use App\Models\Course;
 use App\Models\ClassSession;
+use App\Models\CurriculumGradeSubject;
 use App\Models\Enrollment;
 use App\Models\Package;
 use App\Models\Teacher;
+use App\Support\CurriculumStageGrades;
 use App\Support\FuzzyNameMatcher;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -25,10 +27,16 @@ class TeacherSearchController extends Controller
     {
         $filters = $request->validated();
         $sort = $filters['sort'] ?? 'rating';
+        $packageFilter = $this->packageFilter($filters);
 
         $teachers = Teacher::query()
             ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.country_id', 'teachers.qualification', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
             ->where('status', 'verified')
+            // من لديه باقة تحقق الفلاتر أولاً دائماً، ثم من يطابق ملفه فقط — وداخل كل
+            // مجموعة يسري ترتيب المستخدم. بالاستعلام نفسه كي يصح عبر الصفحات.
+            ->when($packageFilter !== null, fn ($q) => $q
+                ->withExists(['packages as has_matching_package' => $packageFilter])
+                ->orderByDesc('has_matching_package'))
             ->when($filters['teacher_type'] ?? null, function ($q, $type) {
                 if ($type !== 'training_center') {
                     return $q->where('teacher_type', $type);
@@ -55,25 +63,14 @@ class TeacherSearchController extends Controller
                 }
             })
             ->when($filters['min_rating'] ?? null, fn ($q, $rating) => $q->where('rating_avg', '>=', $rating))
-            ->when($filters['subject_id'] ?? null, function ($q, $subjectId) {
-                $q->whereHas('subjects', fn ($sq) => $sq->where('subjects.id', $subjectId));
-            })
-            ->when($filters['curriculum_id'] ?? null, function ($q, $curriculumId) {
-                $q->whereHas('curricula', fn ($cq) => $cq->where('curricula.id', $curriculumId));
-            })
-            ->when($filters['stage_id'] ?? null, function ($q, $stageId) {
-                // المرحلة تُستنتَج من الباقات الفعلية القابلة للحجز التي يقدّمها
-                // المعلم (package_stage)، لا من تصنيف عام يربط مادته بمرحلة
-                // (subject_stage) — الأخير كان يُظهر معلماً حتى لو لم تستهدف أي
-                // من باقاته الفعلية هذه المرحلة إطلاقاً، لمجرد أن مادته عموماً
-                // مصنَّفة لها إدارياً.
-                $q->whereHas('packages', fn ($pq) => $pq->bookable()->publicAudience()
-                    ->whereHas('stages', fn ($sq) => $sq->where('stages.id', $stageId)));
-            })
-            ->when($filters['grade'] ?? null, function ($q, $grade) {
-                $q->whereHas('packages', fn ($pq) => $pq->bookable()->publicAudience()
-                    ->whereJsonContains('grades', (int) $grade));
-            })
+            // فلاتر الباقة (مادة/منهج/مرحلة/صف/سعر): باقة واحدة تحققها كلها، أو — بعدها
+            // بالترتيب — ملف المعلم (راجع packageFilter وprofileMatches)
+            ->when($packageFilter !== null, fn ($q) => $q->where(function ($match) use ($packageFilter, $filters) {
+                $match->whereHas('packages', $packageFilter);
+                if ($this->profileCanMatch($filters)) {
+                    $match->orWhere(fn ($profile) => $this->profileMatches($profile, $filters));
+                }
+            }))
             ->when($filters['language_id'] ?? null, function ($q, $languageId) {
                 $q->whereHas('languages', fn ($lq) => $lq->where('languages.id', $languageId));
             })
@@ -87,22 +84,6 @@ class TeacherSearchController extends Controller
                 $q->whereHas('courses', fn ($cq) => $cq->whereIn('status', Course::PUBLIC_STATUSES)
                     ->notEnded()
                     ->where('course_field_id', $fieldId));
-            })
-            // فحص واحد مشترك للحدَّين معاً — لا نداءين مستقلَّين (كانا سابقاً
-            // منفصلَين: EXISTS باقة ≥ الحد الأدنى، وEXISTS باقة ≤ الحد الأقصى،
-            // بلا اشتراط أن تكون نفس الباقة). ذلك كان يُطابق معلماً بالخطأ لديه
-            // باقة رخيصة جداً وأخرى غالية جداً كلتاهما خارج النطاق المطلوب، طالما
-            // إحداهما فوق الحد الأدنى والأخرى تحت الحد الأقصى بمعزل عن بعضهما.
-            ->when(($filters['min_price'] ?? null) !== null || ($filters['max_price'] ?? null) !== null, function ($q) use ($filters) {
-                $q->whereHas('packages', function ($pq) use ($filters) {
-                    $pq->bookable()->publicAudience();
-                    if (($filters['min_price'] ?? null) !== null) {
-                        $pq->where('student_price', '>=', $filters['min_price']);
-                    }
-                    if (($filters['max_price'] ?? null) !== null) {
-                        $pq->where('student_price', '<=', $filters['max_price']);
-                    }
-                });
             })
             ->with([
                 'user:id,name,avatar_path,avatar_thumb_path',
@@ -146,7 +127,62 @@ class TeacherSearchController extends Controller
 
         $this->attachSearchAttributes(collect($teachers->items()));
 
-        return $this->paginate($teachers);
+        // اسم خانة المادة (مثلاً "علوم متقدمة") لسياق الفلترة الحالية بالضبط —
+        // يُحسَب مرة وحدة من فلتر البحث نفسه (مش لكل معلم/باقة على حدة، لأن
+        // المعلم الواحد ممكن يكون عنده باقات بمواد/خانات مختلفة)، ويُعرض فوق
+        // نتائج البحث كتوضيح لما تختار منهج+صف+مادة مصنَّفة ضمن خانة بديلة.
+        $filterSlotLabel = ($filters['curriculum_id'] ?? null) && ($filters['subject_id'] ?? null) && ($filters['grade'] ?? null)
+            ? CurriculumGradeSubject::labelFor((int) $filters['curriculum_id'], (int) $filters['subject_id'], [(int) $filters['grade']])
+            : null;
+
+        return $this->paginateWithData($teachers, ['filter_subject_slot_label_ar' => $filterSlotLabel]);
+    }
+
+    /**
+     * شروط الباقة مجتمعة على باقة واحدة — لا EXISTS منفصلاً لكل فلتر، وإلا ظهر
+     * معلم "رياضيات بريطاني" + "فيزياء أمريكي" بنتائج "رياضيات أمريكي"، أو معلم
+     * باقتاه خارج نطاق السعر من الجهتين. null = لا فلتر باقة أصلاً.
+     */
+    private function packageFilter(array $filters): ?\Closure
+    {
+        $active = array_filter(
+            array_intersect_key($filters, array_flip(['subject_id', 'curriculum_id', 'stage_id', 'grade', 'min_price', 'max_price'])),
+            fn ($value) => $value !== null,
+        );
+
+        if ($active === []) {
+            return null;
+        }
+
+        return fn ($q) => $q->bookable()->publicAudience()
+            ->when(isset($active['subject_id']), fn ($pq) => $pq->where('packages.subject_id', $active['subject_id']))
+            ->when(isset($active['curriculum_id']), fn ($pq) => $pq
+                ->whereHas('curricula', fn ($cq) => $cq->where('curricula.id', $active['curriculum_id'])))
+            // المرحلة من package_stage، لا من تصنيف المادة العام (subject_stage)
+            ->when(isset($active['stage_id']), fn ($pq) => $pq
+                ->whereHas('stages', fn ($sq) => $sq->where('stages.id', $active['stage_id'])))
+            ->when(isset($active['grade']), fn ($pq) => $pq->whereJsonContains('packages.grades', (int) $active['grade']))
+            ->when(isset($active['min_price']), fn ($pq) => $pq->where('packages.student_price', '>=', $active['min_price']))
+            ->when(isset($active['max_price']), fn ($pq) => $pq->where('packages.student_price', '<=', $active['max_price']));
+    }
+
+    /**
+     * الملف يُعلن المادة والمنهج فقط: بلا أحدهما لا شيء يُطابَق، وفلتر السعر لا
+     * يحققه إلا باقة فعلية. الصف/المرحلة لا حقل لهما بالملف فلا يمنعان المطابقة.
+     */
+    private function profileCanMatch(array $filters): bool
+    {
+        return (isset($filters['subject_id']) || isset($filters['curriculum_id']))
+            && ! isset($filters['min_price']) && ! isset($filters['max_price']);
+    }
+
+    private function profileMatches($query, array $filters): void
+    {
+        $query
+            ->when($filters['subject_id'] ?? null, fn ($q, $id) => $q
+                ->whereHas('subjects', fn ($sq) => $sq->where('subjects.id', $id)))
+            ->when($filters['curriculum_id'] ?? null, fn ($q, $id) => $q
+                ->whereHas('curricula', fn ($cq) => $cq->where('curricula.id', $id)));
     }
 
     /**
@@ -214,10 +250,10 @@ class TeacherSearchController extends Controller
             ->whereIn('teacher_id', $teacherIds)
             ->bookable()
             ->publicAudience()
-            ->with('stages:id,name_ar')
-            ->get(['id', 'teacher_id'])
+            ->with(['stages:id,name_ar', 'curricula:id'])
+            ->get(['id', 'teacher_id', 'grades'])
             ->groupBy('teacher_id')
-            ->map(fn ($packages) => $packages->pluck('stages')->flatten()->pluck('name_ar')->unique()->values());
+            ->map(fn ($packages) => $packages->flatMap(fn ($p) => CurriculumStageGrades::displayStagesFor($p))->pluck('name_ar')->unique()->values());
 
         $priceRangeByTeacher = Package::query()
             ->whereIn('teacher_id', $teacherIds)

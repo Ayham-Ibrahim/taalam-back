@@ -7,6 +7,7 @@ use App\Models\PackageSchedule;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\CampaignPackageAssigned;
+use App\Support\CurriculumStageGrades;
 use App\Traits\LogsAuditEvents;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -67,9 +68,7 @@ class PackageService
                 $package->curricula()->sync($data['curriculum_ids']);
             }
 
-            if (! empty($data['stage_ids'])) {
-                $package->stages()->sync($data['stage_ids']);
-            }
+            $this->syncStages($package, $data['stage_ids'] ?? null);
 
             $this->syncCampaignSchedules($package, $data['schedules']);
 
@@ -126,9 +125,7 @@ class PackageService
             $package->curricula()->sync($curriculumIds);
         }
 
-        if ($stageIds) {
-            $package->stages()->sync($stageIds);
-        }
+        $this->syncStages($package, $stageIds);
 
         if ($schedules) {
             $this->syncSchedules($package, $schedules, $teacher);
@@ -156,6 +153,8 @@ class PackageService
             $data['grades'] = null;
         }
 
+        $previous = $this->stageSource($package);
+
         $package->fill($data);
         $package->save();
 
@@ -163,9 +162,7 @@ class PackageService
             $package->curricula()->sync($curriculumIds);
         }
 
-        if ($stageIds !== null) {
-            $package->stages()->sync($stageIds);
-        }
+        $this->syncStages($package, $stageIds, $previous);
 
         if ($schedules !== null) {
             // الساعات تُعاد إدخالها الآن — بمنطقة المعلم الحالية لا منطقته وقت إنشاء المسودة
@@ -248,6 +245,7 @@ class PackageService
                 'stage_ids' => $package->stages()->pluck('stages.id')->sort()->values()->all(),
             ];
             $old = $snapshot();
+            $previous = $this->stageSource($package);
 
             $package->fill(array_intersect_key($data, array_flip(['title', 'description', 'subject_id'])));
 
@@ -259,9 +257,7 @@ class PackageService
                 $package->curricula()->sync($data['curriculum_ids'] ?? []);
             }
 
-            if (array_key_exists('stage_ids', $data)) {
-                $package->stages()->sync($data['stage_ids'] ?? []);
-            }
+            $this->syncStages($package, array_key_exists('stage_ids', $data) ? ($data['stage_ids'] ?? []) : null, $previous);
 
             // الحد الأعلى للحرة لا يمس السعر (سعر الجلسة ثابت) — فوراً كالعنوان
             if ($maxChanged) {
@@ -300,6 +296,38 @@ class PackageService
 
             return $package->fresh(['curricula', 'stages', 'schedules', 'subject:id,name_ar']);
         });
+    }
+
+    /** ما تُشتق منه المراحل — لمعرفة إن غيّره هذا الحفظ فعلاً */
+    private function stageSource(Package $package): array
+    {
+        return [
+            collect($package->grades)->map(fn ($g) => (int) $g)->sort()->values()->all(),
+            $package->curricula()->pluck('curricula.id')->map(fn ($id) => (int) $id)->sort()->values()->all(),
+        ];
+    }
+
+    /**
+     * المراحل تُشتق من الصفوف والمناهج هنا لا من الواجهة. $previous (عند التعديل):
+     * إن لم تتغير الصفوف ولا المناهج تبقى المراحل المحفوظة كما هي حرفياً — تعديل
+     * عنوان باقة قديمة لا يمس بياناتها. بلا صفوف، أو صفوف لا مرحلة تغطيها: المُرسَل.
+     */
+    private function syncStages(Package $package, ?array $requestedIds, ?array $previous = null): void
+    {
+        $current = $this->stageSource($package);
+        [$grades, $curriculumIds] = $current;
+
+        if ($grades !== [] && $current === $previous) {
+            return;
+        }
+
+        $derivedIds = CurriculumStageGrades::stagesForSelection($curriculumIds, $grades)->pluck('id')->all();
+
+        if ($derivedIds !== []) {
+            $package->stages()->sync($derivedIds);
+        } elseif ($requestedIds !== null) {
+            $package->stages()->sync($requestedIds);
+        }
     }
 
     /**

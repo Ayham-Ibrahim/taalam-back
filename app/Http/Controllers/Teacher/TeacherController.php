@@ -21,6 +21,7 @@ use App\Models\Badge;
 use App\Models\Teacher;
 use App\Services\AuthService;
 use App\Services\TeacherService;
+use App\Support\CurriculumStageGrades;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
@@ -163,6 +164,12 @@ class TeacherController extends Controller
             'user:id,name,avatar_path,timezone', 'subjects', 'curricula', 'languages', 'majors', 'videos', 'faqs',
             'experiences', 'activeBadgeAwards', 'availabilityTimes', 'country:id,name_ar,code',
         ]);
+        // المراحل/الصفوف المعروضة (curriculum_stages) مُشتقّة من باقات المعلم
+        // الفعلية القابلة للحجز — لا من تصنيف عام، ولا من باقات مسودة/معطّلة لا
+        // يمكن لزائر حجزها أصلاً. نفس الحساب لمين عم يشوف الملف (زائر أو
+        // أدمن/صاحب الحساب) كي ما يختلف المعروض حسب الصلاحية.
+        $teacher->load(['packages' => fn ($q) => $q->bookable()->publicAudience()->with(['stages', 'curricula'])]);
+
         if ($isManager) {
             // الأحدث أولاً — قد يرفع المعلم أكثر من وثيقة لنفس النوع بعد رفض
             // سابق؛ الواجهة تعرض أول تطابق لكل نوع فقط، فيجب أن يكون الأحدث.
@@ -170,14 +177,16 @@ class TeacherController extends Controller
                 'user:id,name,email,phone,avatar_path,timezone',
                 'verificationDocuments' => fn ($q) => $q->latest(),
             ]);
-        } else {
-            // المراحل/الصفوف المعروضة للطالب مُشتقّة من باقات المعلم الفعلية
-            // القابلة للحجز فقط (PublicTeacherResource) — لا من تصنيف عام، ولا
-            // من باقات مسودة/معطّلة لا يمكن للطالب حجزها أصلاً.
-            $teacher->load(['packages' => fn ($q) => $q->bookable()->publicAudience()->with('stages')]);
         }
 
         $teacher->setAttribute('stats', $this->teacherService->getStats($teacher));
+        $teacher->setAttribute('curriculum_stages', CurriculumStageGrades::forTeacher($teacher));
+
+        // الأدمن/صاحب الحساب يستلم النموذج الخام — الباقات حُمِّلت لحساب المراحل
+        // فقط، وإبقاؤها يكشف للمعلم نسبة المنصة وعائدها (TeacherPackageResource يخفيهما).
+        if ($isManager) {
+            $teacher->unsetRelation('packages');
+        }
 
         return $this->success($isManager ? $teacher : new PublicTeacherResource($teacher));
     }
