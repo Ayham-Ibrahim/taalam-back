@@ -36,12 +36,12 @@ class PublicPackageDiscoveryTest extends TestCase
     }
 
     /**
-     * عمداً لا تُخفى — الطالب يجب أن يرى الباقة الجماعية المنتهية موسومة
-     * "انتهت" (PackagesSection.jsx) بدل اختفائها بصمت، فيعرف أنها انتهت
-     * تحديداً بدل ألا يجد لها أثراً إطلاقاً. المنع الفعلي من الحجز يبقى قائماً
-     * عبر Package::isBookable() في مسار الحجز نفسه، لا في هذه القائمة.
+     * بروفايل المعلم العام (هاد المسار) يخفي الباقة الجماعية المنتهية كلياً —
+     * بعكس "قسم الباقات" بلوحة الطالب (GET /bookings عبر PackagesPage.jsx)
+     * يلي يبقيها ظاهرة موسومة "انتهت" لصاحب حجز فعلي عليها (PackageListCard.jsx)،
+     * لأنه يعتمد على سجل الحجز نفسه لا على Package::scopeBookable().
      */
-    public function test_a_group_package_whose_schedule_dates_all_passed_still_appears_in_the_listing(): void
+    public function test_a_group_package_whose_schedule_dates_all_passed_is_hidden_from_the_public_profile(): void
     {
         [$teacher] = $this->createVerifiedTeacher();
 
@@ -64,7 +64,7 @@ class PublicPackageDiscoveryTest extends TestCase
         $ids = collect($response->json('data'))->pluck('id');
         $this->assertTrue($ids->contains($activeIndividual->id));
         $this->assertTrue($ids->contains($futureGroup->id));
-        $this->assertTrue($ids->contains($expiredGroup->id));
+        $this->assertFalse($ids->contains($expiredGroup->id));
         $this->assertFalse($ids->contains($draftPackage->id));
     }
 

@@ -29,10 +29,14 @@ class PackagePolicy
         return $user->loadMissing('teacher')->teacher?->id === $package->teacher_id;
     }
 
-    /** اسم/وصف/سعر/عدد جلسات باقة معتمدة — للمعلم المالك، وباقة الحملة يديرها الأدمن */
+    /** اسم/وصف/سعر/عدد جلسات باقة معتمدة — للمعلم المالك وللأدمن، وباقة الحملة يديرها الأدمن فقط */
     public function updateApproved(User $user, Package $package): bool
     {
-        return ! $package->isCampaign() && $user->loadMissing('teacher')->teacher?->id === $package->teacher_id;
+        if ($package->isCampaign()) {
+            return $user->isAdmin();
+        }
+
+        return $user->isAdmin() || $user->loadMissing('teacher')->teacher?->id === $package->teacher_id;
     }
 
     /** أوقات الباقة الفردية بعد اعتمادها — للمعلم المالك فقط، وباقة الحملة أوقاتها للأدمن */
@@ -69,6 +73,12 @@ class PackagePolicy
     }
 
     public function reject(User $user): bool
+    {
+        return $user->isAdmin();
+    }
+
+    /** وسم بصري بحت على باقة معتمدة أصلاً — للأدمن وحده */
+    public function feature(User $user): bool
     {
         return $user->isAdmin();
     }

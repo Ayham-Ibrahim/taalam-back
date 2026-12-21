@@ -119,7 +119,11 @@ class TeacherSearchController extends Controller
                     ->orderByDesc('subs.student_count');
             })
             ->when($sort === 'oldest', fn ($q) => $q->orderBy('teachers.created_at'))
-            ->when($sort === 'rating', fn ($q) => $q->orderByDesc('teachers.rating_avg')->orderByDesc('teachers.reviews_count'))
+            // تعادل بالتقييم (شائع جداً لمعلم جديد بلا مراجعات أصلاً، rating_avg=0 للجميع)
+            // يُحسَم بـranking_score — نفس إشارة الجودة المركّبة (RankingService) يلي
+            // تحل بالضبط مشكلة "معلم جديد بلا تقييمات" عبر اكتمال الملف وسرعة الرد، لا
+            // مجرد ترتيبه الزمني بالتسجيل
+            ->when($sort === 'rating', fn ($q) => $q->orderByDesc('teachers.rating_avg')->orderByDesc('teachers.reviews_count')->orderByDesc('teachers.ranking_score'))
             // كاسر تعادل ثابت — بدونه يعيد MySQL المتعادلين بترتيب غير محدد
             // فيتكرر نفس المعلم بين الصفحات ويختفي غيره
             ->orderByDesc('teachers.id')

@@ -46,6 +46,7 @@ class AdminPackageResource extends JsonResource
             'currency' => $this->currency,
             'discount_percent' => $this->discount_percent !== null ? (float) $this->discount_percent : null,
             'status' => $this->status,
+            'is_featured' => (bool) $this->is_featured,
             'teacher_deleted_at' => $this->teacher_deleted_at,
             'can_delete' => $this->when($this->has_bookings !== null, fn () => ! $this->has_bookings),
             'submitted_at' => $this->submitted_at,
