@@ -64,6 +64,9 @@ use App\Http\Controllers\Student\StudentImportController;
 use App\Http\Controllers\SupporterPayout\SupporterPayoutController;
 use App\Http\Controllers\SupportPackage\SupportPackageController;
 use App\Http\Controllers\SupportPackagePurchase\SupportPackagePurchaseController;
+use App\Http\Controllers\Admin\CurriculumSubjectAdminController;
+use App\Http\Controllers\CurriculumStageGradeController;
+use App\Http\Controllers\CurriculumSubjectController;
 use App\Http\Controllers\TaxonomyController;
 use App\Http\Controllers\Teacher\BadgeController;
 use App\Http\Controllers\Teacher\TeacherAcademicSupportController;
@@ -126,10 +129,25 @@ Route::prefix('taxonomy')->group(function () {
     Route::get('{type}', [TaxonomyController::class, 'index']);
 
     Route::middleware('auth:sanctum')->group(function () {
+        // مسار حرفي "subjects/import" (مقطعين) لا يتطابق مع {type} (مقطع واحد) — ترتيبه هون غير مهم
+        Route::post('subjects/import', [TaxonomyController::class, 'importSubjects']);
         Route::post('{type}', [TaxonomyController::class, 'store']);
         Route::put('{type}/{id}', [TaxonomyController::class, 'update']);
         Route::delete('{type}/{id}', [TaxonomyController::class, 'destroy']);
     });
+});
+
+// "خانات" منهج+صف → مواد صحيحة (مع دعم مجموعات بدائل OR) — راجع CurriculumSubjectController
+Route::get('curriculum-subjects', [CurriculumSubjectController::class, 'index']);
+// تجاوزات حدود المرحلة الخاصة بمنهج معيّن (أمريكي/بريطاني) — راجع CurriculumStageGrades
+Route::get('curriculum-stage-grades', [CurriculumStageGradeController::class, 'index']);
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::get('admin/curriculum-subjects', [CurriculumSubjectAdminController::class, 'index']);
+    Route::post('admin/curriculum-subjects', [CurriculumSubjectAdminController::class, 'store']);
+    Route::put('admin/curriculum-subjects/slot', [CurriculumSubjectAdminController::class, 'updateSlot']);
+    Route::post('admin/curriculum-subjects/import', [CurriculumSubjectAdminController::class, 'import']);
+    Route::delete('admin/curriculum-subjects/{id}', [CurriculumSubjectAdminController::class, 'destroy']);
 });
 
 // وصول خاص لملفات التوثيق — محمي بتوقيع مؤقت فقط (RULE-06)، لا auth:sanctum هنا عمداً

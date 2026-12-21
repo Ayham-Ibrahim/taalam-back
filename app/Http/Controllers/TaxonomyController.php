@@ -2,16 +2,20 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\Admin\ImportSubjectsRequest;
 use App\Http\Requests\Taxonomy\TaxonomyItemRequest;
 use App\Models\Country;
 use App\Models\CourseField;
 use App\Models\Curriculum;
+use App\Models\CurriculumGradeSubject;
 use App\Models\Language;
 use App\Models\Major;
 use App\Models\Region;
 use App\Models\Stage;
 use App\Models\Subject;
 use App\Models\University;
+use App\Services\SubjectImportService;
+use App\Support\CurriculumStageGrades;
 use Illuminate\Support\Facades\Cache;
 
 class TaxonomyController extends Controller
@@ -73,6 +77,18 @@ class TaxonomyController extends Controller
         return $this->success($item, 'تم الإنشاء بنجاح', 201);
     }
 
+    /** استيراد دفعي من إكسل — راجع SubjectImportService. حالياً لمواد subjects فقط. */
+    public function importSubjects(ImportSubjectsRequest $request, SubjectImportService $service)
+    {
+        $this->authorize('create', Subject::class);
+
+        $result = $service->import($request->file('file'));
+
+        $this->forgetCaches('subjects');
+
+        return $this->success($result, 'تم الاستيراد');
+    }
+
     public function update(TaxonomyItemRequest $request, string $type, int $id)
     {
         $modelClass = $this->resolveModel($type);
@@ -113,6 +129,11 @@ class TaxonomyController extends Controller
     private function forgetCaches(string $type): void
     {
         Cache::forget($this->cacheKey($type));
+        Cache::memo()->forget(CurriculumStageGrades::STAGES_CACHE_KEY);
+        // خانات المناهج تحمل أسماء المواد ضمنها
+        if ($type === 'subjects') {
+            CurriculumGradeSubject::forgetSlots(...Curriculum::pluck('id'));
+        }
         foreach (MetaController::FILTER_CACHE_SCOPES as $scope) {
             Cache::forget(MetaController::filtersCacheKey($scope));
         }

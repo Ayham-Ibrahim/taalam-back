@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Teacher;
 
+use App\Support\CurriculumStageGrades;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -89,15 +90,22 @@ class PublicTeacherResource extends JsonResource
                 'id' => $m->id, 'name_ar' => $m->name_ar,
             ])),
             /**
-             * مُشتقّة من باقاته الفعلية القابلة للحجز (package_stage وعمود
-             * packages.grades)، لا من ملفه الشخصي مباشرة — لا يملك المعلم حقل
+             * مُشتقّة من باقاته الفعلية القابلة للحجز (صفوفها ومناهجها، راجع
+             * CurriculumStageGrades::displayStagesFor)، لا من ملفه الشخصي مباشرة — لا يملك المعلم حقل
              * "مرحلة/صف" خاصاً به، فهذه تلخيص لما يُدرّسه فعلياً حالياً.
              */
             'stages' => $this->whenLoaded('packages', fn () => $this->packages
-                ->flatMap(fn ($p) => $p->stages)
+                ->flatMap(fn ($p) => CurriculumStageGrades::displayStagesFor($p))
                 ->unique('id')
                 ->values()
                 ->map(fn ($s) => ['id' => $s->id, 'name_ar' => $s->name_ar])),
+            /**
+             * كل منهج من مناهج ملفه الشخصي مع مراحله الخاصة فيه تحديداً — محسوبة
+             * طازة من صفوف باقاته (grades) يلي مرتبطة بهاد المنهج بالذات، لا من
+             * "stages" أعلاه (يلي مجمَّعة عبر كل مناهجه مع بعض وبتخلط مرحلة منهج
+             * بتاني). لعرض "المنهج: مراحله" ببطاقة تفاصيل المعلم العامة.
+             */
+            'curriculum_stages' => CurriculumStageGrades::forTeacher($this->resource),
             'grades' => $this->whenLoaded('packages', fn () => $this->packages
                 ->flatMap(fn ($p) => $p->grades ?? [])
                 ->unique()

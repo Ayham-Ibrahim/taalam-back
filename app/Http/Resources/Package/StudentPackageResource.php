@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Package;
 
+use App\Models\CurriculumGradeSubject;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -51,6 +52,14 @@ class StudentPackageResource extends JsonResource
             'discount_percent' => $this->discount_percent !== null ? (float) $this->discount_percent : null,
             'status' => $this->status,
             'curricula' => $this->whenLoaded('curricula'),
+            // اسم خانة المادة (مثلاً "علوم متقدمة" أو "أمريكي - عالمي") لكل منهج من مناهج
+            // الباقة — بنفس ترتيب curricula أعلاه، null لمنهج بلا تصنيف/خانة مطابقة لهاد
+            // المزيج (subject_id + grades). عرض فقط — لا يُستخدم كمفتاح فلترة/بحث.
+            'subject_slot_labels' => $this->subject_id
+                ? $this->whenLoaded('curricula', fn () => $this->curricula->map(
+                    fn ($c) => CurriculumGradeSubject::labelFor($c->id, $this->subject_id, $this->grades ?? [])
+                ))
+                : null,
             'stages' => $this->whenLoaded('stages'),
             'grades' => $this->grades,
             'schedules' => $this->whenLoaded('schedules', fn () => $this->schedules->map(fn ($s) => [

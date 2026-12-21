@@ -2,6 +2,9 @@
 
 namespace Tests\Feature\Teacher;
 
+use App\Models\Curriculum;
+use App\Models\Package;
+use App\Models\Stage;
 use App\Models\Student;
 use App\Models\Teacher;
 use App\Models\User;
@@ -64,6 +67,30 @@ class PublicTeacherProfileTest extends TestCase
         $response = $this->getJson("/api/teachers/{$teacher->id}");
 
         $response->assertStatus(404);
+    }
+
+    /** المعلم لا يرى نسبة المنصة ولا عائدها — لا عبر ملفه الشخصي أيضاً، مع بقاء curriculum_stages */
+    public function test_own_profile_never_exposes_platform_revenue(): void
+    {
+        $teacherUser = User::factory()->teacher()->create();
+        $teacher = Teacher::create(['user_id' => $teacherUser->id, 'teacher_type' => 'school', 'status' => 'verified']);
+        $curriculum = Curriculum::create(['code' => 'cur-'.uniqid(), 'name_ar' => 'منهج']);
+        Stage::create(['code' => 'stg-'.uniqid(), 'name_ar' => 'مرحلة الاختبار', 'education_type' => 'school', 'grade_from' => 1, 'grade_to' => 12]);
+        $teacher->curricula()->attach($curriculum->id);
+        $package = Package::create([
+            'teacher_id' => $teacher->id, 'title' => 'باقة', 'session_format' => 'individual', 'capacity' => 1,
+            'sessions_count' => 1, 'teacher_price' => 60, 'platform_margin_percent' => 40, 'student_price' => 100,
+            'platform_revenue' => 40, 'grades' => [5], 'status' => 'active', 'approved_at' => now(),
+        ]);
+        $package->curricula()->attach($curriculum->id);
+
+        $response = $this->as($teacherUser->createToken('t')->plainTextToken)->getJson("/api/teachers/{$teacher->id}");
+
+        $response->assertStatus(200)->assertJsonPath('data.curriculum_stages.0.id', $curriculum->id);
+        $this->assertContains('مرحلة الاختبار', $response->json('data.curriculum_stages.0.stages'));
+        $this->assertArrayNotHasKey('packages', $response->json('data'));
+        $this->assertStringNotContainsString('platform_revenue', $response->getContent());
+        $this->assertStringNotContainsString('platform_margin_percent', $response->getContent());
     }
 
     public function test_teacher_still_sees_full_management_view_of_own_profile(): void
