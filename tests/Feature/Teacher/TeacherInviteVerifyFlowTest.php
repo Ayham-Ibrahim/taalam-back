@@ -3,6 +3,7 @@
 namespace Tests\Feature\Teacher;
 
 use App\Models\AccountInvitation;
+use App\Models\AvailabilitySlot;
 use App\Models\ClassSession;
 use App\Models\Curriculum;
 use App\Models\Language;
@@ -76,6 +77,7 @@ class TeacherInviteVerifyFlowTest extends TestCase
 
         $update->assertStatus(200);
         $this->assertDatabaseHas('teacher_subject', ['teacher_id' => $teacher->id, 'subject_id' => $subject->id]);
+        $this->fillRequiredProfile($teacher);
 
         $file = UploadedFile::fake()->create('identity.pdf', 50, 'application/pdf');
 
@@ -386,6 +388,7 @@ class TeacherInviteVerifyFlowTest extends TestCase
         $teacher = Teacher::create(['user_id' => $teacherUser->id, 'teacher_type' => 'school', 'status' => 'active_unverified']);
 
         $this->as($teacherToken)->putJson("/api/teachers/{$teacher->id}", ['bio' => 'نبذة']);
+        $this->fillRequiredProfile($teacher);
         foreach (['identity', 'academic', 'experience'] as $type) {
             $this->as($teacherToken)->post("/api/teachers/{$teacher->id}/verification-documents", [
                 'type' => $type,
@@ -513,6 +516,7 @@ class TeacherInviteVerifyFlowTest extends TestCase
         ]);
         $update->assertStatus(200);
         $this->assertDatabaseHas('teacher_subject', ['teacher_id' => $teacher->id, 'subject_id' => $subject->id]);
+        $this->fillRequiredProfile($teacher);
 
         foreach (['identity', 'academic', 'experience'] as $type) {
             $upload = $this->as($adminToken)->post("/api/teachers/{$teacher->id}/verification-documents", [
@@ -561,6 +565,7 @@ class TeacherInviteVerifyFlowTest extends TestCase
 
         $update = $this->as($adminToken)->putJson("/api/teachers/{$teacher->id}", ['bio' => 'أكمله الأدمن قبل أي قبول للدعوة']);
         $update->assertStatus(200);
+        $this->fillRequiredProfile($teacher);
 
         foreach (['identity', 'academic', 'experience'] as $type) {
             $upload = $this->as($adminToken)->post("/api/teachers/{$teacher->id}/verification-documents", [
@@ -638,6 +643,7 @@ class TeacherInviteVerifyFlowTest extends TestCase
         $teacher = Teacher::where('user_id', $teacherUser->id)->firstOrFail();
 
         $this->as($teacherToken)->putJson("/api/teachers/{$teacher->id}", ['bio' => 'نبذة عن المعلم']);
+        $this->fillRequiredProfile($teacher);
 
         foreach (['identity', 'academic', 'experience'] as $type) {
             $upload = $this->as($teacherToken)->post("/api/teachers/{$teacher->id}/verification-documents", [
@@ -667,6 +673,7 @@ class TeacherInviteVerifyFlowTest extends TestCase
         $teacher = Teacher::create(['user_id' => $teacherUser->id, 'teacher_type' => 'school', 'status' => 'active_unverified']);
 
         $this->as($teacherToken)->putJson("/api/teachers/{$teacher->id}", ['bio' => 'نبذة']);
+        $this->fillRequiredProfile($teacher);
         foreach (['identity', 'academic', 'experience'] as $type) {
             $this->as($teacherToken)->post("/api/teachers/{$teacher->id}/verification-documents", [
                 'type' => $type,
@@ -684,5 +691,18 @@ class TeacherInviteVerifyFlowTest extends TestCase
             $document = $teacher->verificationDocuments()->where('type', $type)->latest()->firstOrFail();
             $this->as($adminToken)->postJson("/api/verification-documents/{$document->id}/approve")->assertStatus(200);
         }
+    }
+
+    /** الحقول الإلزامية الجديدة للمعلم المدرسي قبل الإرسال للمراجعة (TeacherService::missingForVerification) */
+    private function fillRequiredProfile(Teacher $teacher): void
+    {
+        $subject = Subject::firstOrCreate(['code' => 'required-subject'], ['name_ar' => 'مادة', 'education_type' => 'school']);
+        $curriculum = Curriculum::firstOrCreate(['code' => 'required-curriculum'], ['name_ar' => 'منهج']);
+        $teacher->subjects()->syncWithoutDetaching([$subject->id]);
+        $teacher->curricula()->syncWithoutDetaching([$curriculum->id]);
+        $language = Language::firstOrCreate(['code' => 'xx'], ['name_ar' => 'لغة']);
+        $teacher->languages()->syncWithoutDetaching([$language->id]);
+        $teacher->update(['grades' => [10], 'qualification' => 'bachelor', 'experience_years' => '1_3']);
+        AvailabilitySlot::firstOrCreate(['teacher_id' => $teacher->id, 'day_of_week' => 1]);
     }
 }

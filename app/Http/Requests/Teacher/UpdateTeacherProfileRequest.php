@@ -80,6 +80,9 @@ class UpdateTeacherProfileRequest extends FormRequest
             'language_ids.*' => ['integer', 'exists:languages,id'],
             'major_ids' => ['nullable', 'array', 'max:20'],
             'major_ids.*' => ['integer', 'exists:majors,id'],
+            // الصفوف التي يدرّسها المعلم المدرسي (1-12) — تُمسح لغيره (TeacherService::updateProfile)
+            'grades' => ['nullable', 'array', 'max:12'],
+            'grades.*' => ['integer', 'distinct', 'min:1', 'max:12'],
 
             // تبديل نوع المعلم (مدرسي/جامعي/مركز تدريب) وتعديل البريد الإلكتروني للأدمن
             // حصراً — غير ظاهرين إطلاقاً بخريطة $this->validated() لغير الأدمن، فلا يملك
@@ -108,6 +111,11 @@ class UpdateTeacherProfileRequest extends FormRequest
             'email.max' => 'البريد الإلكتروني يجب ألا يتجاوز 150 حرفاً.',
             'email.unique' => 'هذا البريد الإلكتروني مستخدم في حساب آخر — أدخل بريداً غيره أو اترك الحقل فارغاً.',
             'phone.regex' => 'رقم الهاتف يجب أن يحتوي أرقامًا فقط (من 7 إلى 24 رقمًا)، ويمكن أن يبدأ بعلامة + للرقم الدولي.',
+            'display_name_en.required' => 'اسم المركز بالإنجليزية مطلوب للمركز التدريبي.',
+            'display_name_en.regex' => 'اسم المركز بالإنجليزية يجب أن يحتوي حروفاً فقط.',
+            'display_name_en.max' => 'اسم المركز بالإنجليزية يجب ألا يتجاوز 180 حرفاً.',
+            'commercial_register.required' => 'السجل التجاري مطلوب للمركز التدريبي.',
+            'commercial_register.max' => 'السجل التجاري يجب ألا يتجاوز 60 حرفاً.',
         ];
     }
 }

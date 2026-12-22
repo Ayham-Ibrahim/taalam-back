@@ -22,6 +22,7 @@ use App\Support\PhoneNormalizer;
 use App\Traits\LogsAuditEvents;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -33,6 +34,7 @@ class TeacherService
     public function __construct(
         private readonly SettingsService $settings,
         private readonly NotificationService $notifications,
+        private readonly PackageService $packages,
     ) {}
 
     /**
@@ -251,7 +253,16 @@ class TeacherService
             );
         }
 
+        if (array_key_exists('grades', $data)) {
+            $data['grades'] = ! empty($data['grades']) ? collect($data['grades'])->map(fn ($g) => (int) $g)->unique()->sort()->values()->all() : null;
+        }
+
         $teacher->fill($data);
+
+        // الصفوف للمعلم المدرسي فقط — بنفس منطق مسح المناهج أدناه عند تبديل النوع
+        if ($teacher->teacher_type !== 'school') {
+            $teacher->grades = null;
+        }
 
         // اسم المركز بالإنجليزية والسجل التجاري خاصين بالمركز التدريبي فقط — أي نوع
         // آخر تُمسح هذه الحقول بدل أن تبقى عالقة بقيم قديمة لا تخص النوع الجديد
@@ -412,12 +423,11 @@ class TeacherService
             ]);
         }
 
-        $uploadedTypes = $teacher->verificationDocuments()->pluck('type')->unique()->all();
-        $missingTypes = array_diff(Teacher::REQUIRED_DOCUMENT_TYPES, $uploadedTypes);
+        $missing = $this->missingForVerification($teacher);
 
-        if (! $teacher->bio || ! empty($missingTypes)) {
+        if ($missing !== []) {
             throw ValidationException::withMessages([
-                'profile' => ['أكمل الملف الشخصي وارفع الوثائق المطلوبة (إثبات الهوية، الشهادة الأكاديمية، وشهادة الخبرة) قبل الإرسال للمراجعة'],
+                'profile' => ['أكمل قبل الإرسال للمراجعة: '.implode('، ', $missing)],
             ]);
         }
 
@@ -426,6 +436,65 @@ class TeacherService
         $this->audit('teacher.submitted_for_verification', $teacher);
 
         return $teacher;
+    }
+
+    /**
+     * ما ينقص ملف المعلم قبل إرساله للمراجعة — حسب نوعه: المواد واللغات وسنوات الخبرة للجميع،
+     * المؤهل العلمي لغير المركز التدريبي، المنهج والصفوف
+     * للمدرسي، التخصصات للجامعي، وأيام التوفّر لمن له باقات فردية (غير المركز التدريبي)
+     * لأنها شرط أي باقة فردية بعدها. نفس القائمة تعرضها صفحة إكمال الملف.
+     *
+     * @return list<string>
+     */
+    private function missingForVerification(Teacher $teacher): array
+    {
+        $type = $teacher->teacher_type;
+        $missing = [];
+
+        if (! $teacher->bio) {
+            $missing[] = 'النبذة';
+        }
+
+        // لا مؤهل علمي للمركز التدريبي (لا يظهر له الحقل أصلاً)
+        if ($type !== 'training_center' && ! $teacher->qualification) {
+            $missing[] = 'المؤهل العلمي';
+        }
+
+        if (! $teacher->experience_years) {
+            $missing[] = 'سنوات الخبرة';
+        }
+
+        if (! $teacher->subjects()->exists()) {
+            $missing[] = 'المواد';
+        }
+
+        if (! $teacher->languages()->exists()) {
+            $missing[] = 'اللغات';
+        }
+
+        if ($type === 'school' && ! $teacher->curricula()->exists()) {
+            $missing[] = 'المنهج';
+        }
+
+        if ($type === 'school' && empty($teacher->grades)) {
+            $missing[] = 'الصفوف التي تدرّسها';
+        }
+
+        if ($type === 'university' && ! $teacher->majors()->exists()) {
+            $missing[] = 'التخصصات';
+        }
+
+        if ($type !== 'training_center' && ! $teacher->availabilitySlots()->exists()) {
+            $missing[] = 'أيام العمل';
+        }
+
+        $uploadedTypes = $teacher->verificationDocuments()->pluck('type')->unique()->all();
+
+        if (array_diff(Teacher::REQUIRED_DOCUMENT_TYPES, $uploadedTypes) !== []) {
+            $missing[] = 'الوثائق المطلوبة (إثبات الهوية، الشهادة الأكاديمية، وشهادة الخبرة)';
+        }
+
+        return $missing;
     }
 
     public function approve(Teacher $teacher, User $admin): Teacher
@@ -437,6 +506,15 @@ class TeacherService
         }
 
         $this->assertRequiredDocumentsApproved($teacher);
+
+        // نفس شروط الإرسال — لمعلم أُرسل قبل فرضها، أو فُرّغ حقل من ملفه بعد إرساله
+        $missing = $this->missingForVerification($teacher);
+
+        if ($missing !== []) {
+            throw ValidationException::withMessages([
+                'profile' => ['لا يمكن التوثيق قبل إكمال ملف المعلم: '.implode('، ', $missing)],
+            ]);
+        }
 
         $old = $teacher->only(['status']);
 
@@ -451,6 +529,14 @@ class TeacherService
         $this->notifications->send($teacher->user, new TeacherVerificationReviewed(true), 'teacher.verified');
 
         $this->audit('teacher.verified', $teacher, $old, ['status' => 'verified']);
+
+        // باقات حرة تلقائية لكل مادة (PackageService::createAutoFlexiblePackages) — فشلها
+        // (إعداد نسبة خارج النطاق مثلاً) لا يُلغي التوثيق نفسه، يُسجَّل فقط
+        try {
+            $this->packages->createAutoFlexiblePackages($teacher->fresh(), $admin);
+        } catch (\Throwable $e) {
+            Log::warning('teacher.auto_flexible_packages_failed', ['teacher_id' => $teacher->id, 'error' => $e->getMessage()]);
+        }
 
         return $teacher;
     }

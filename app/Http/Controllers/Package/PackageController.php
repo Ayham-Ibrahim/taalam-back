@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Package\ApprovePackagePriceChangeRequest;
 use App\Http\Requests\Package\ApprovePackageRequest;
 use App\Http\Requests\Package\CreatePackageRequest;
+use App\Http\Requests\Package\CreateTeacherFlexiblePackageRequest;
 use App\Http\Requests\Package\RejectPackageRequest;
 use App\Http\Requests\Package\UpdateApprovedPackageRequest;
 use App\Http\Requests\Package\UpdatePackageRequest;
@@ -81,6 +82,14 @@ class PackageController extends Controller
             ->paginate($request->integer('per_page', 20));
 
         return $this->paginate($packages->through(fn (Package $package) => $this->resourceFor($package, $user)));
+    }
+
+    /** الأدمن يضيف باقة حرة معتمدة باسم معلم (PackageService::createFlexibleForTeacher) */
+    public function storeFlexibleForTeacher(CreateTeacherFlexiblePackageRequest $request, Teacher $teacher)
+    {
+        $package = $this->packageService->createFlexibleForTeacher($teacher, $request->user(), $request->validated());
+
+        return $this->success(new AdminPackageResource($package), 'تمت إضافة الباقة الحرة وإبلاغ المعلم', 201);
     }
 
     public function store(CreatePackageRequest $request)

@@ -230,6 +230,39 @@ class UpdateTeacherProfileTest extends TestCase
     /**
      * @return array{0: Teacher, 1: string}
      */
+    public function test_school_teacher_saves_the_grades_they_teach(): void
+    {
+        [$teacher, $token] = $this->createTeacher();
+
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['grades' => [12, 10, 11, 10]])
+            ->assertStatus(422)->assertJsonValidationErrors('grades.3');
+
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['grades' => [12, 10, 11]])
+            ->assertStatus(200)->assertJsonPath('data.grades', [10, 11, 12]);
+
+        // مصفوفة فارغة تمسحها
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['grades' => []])->assertStatus(200);
+        $this->assertNull($teacher->fresh()->grades);
+    }
+
+    public function test_grades_are_rejected_out_of_range(): void
+    {
+        [$teacher, $token] = $this->createTeacher();
+
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['grades' => [0, 13]])
+            ->assertStatus(422)->assertJsonValidationErrors(['grades.0', 'grades.1']);
+    }
+
+    public function test_non_school_teachers_keep_no_grades(): void
+    {
+        $user = User::factory()->teacher()->create();
+        $teacher = Teacher::create(['user_id' => $user->id, 'teacher_type' => 'university']);
+        $token = $user->createToken('t')->plainTextToken;
+
+        $this->as($token)->putJson("/api/teachers/{$teacher->id}", ['grades' => [10, 11]])->assertStatus(200);
+        $this->assertNull($teacher->fresh()->grades);
+    }
+
     private function createTeacher(): array
     {
         $user = User::factory()->teacher()->create();
