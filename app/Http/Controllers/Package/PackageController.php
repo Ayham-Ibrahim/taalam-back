@@ -447,6 +447,20 @@ class PackageController extends Controller
         return $this->success($this->resourceFor($package, $request->user()), 'تم رفض الباقة');
     }
 
+    /** وسم "مميزة" بصري بحت — متاح فقط على باقة معتمدة أصلاً (active/full)، بلا أي أثر على السعر */
+    public function toggleFeatured(Request $request, Package $package)
+    {
+        $this->authorize('feature', Package::class);
+        abort_unless(in_array($package->status, ['active', 'full'], true), 422, 'الباقة يجب أن تكون معتمدة أولاً');
+
+        $package->update(['is_featured' => ! $package->is_featured]);
+
+        return $this->success(
+            $this->resourceFor($package, $request->user()),
+            $package->is_featured ? 'تم تمييز الباقة' : 'تم إلغاء تمييز الباقة',
+        );
+    }
+
     private function resourceFor(Package $package, User $user): AdminPackageResource|TeacherPackageResource|StudentPackageResource
     {
         if ($user->isAdmin()) {

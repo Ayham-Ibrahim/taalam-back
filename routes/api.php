@@ -303,6 +303,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('packages/{package}/enable', [PackageController::class, 'enable']);
     Route::post('packages/{package}/approve', [PackageController::class, 'approve']);
     Route::post('packages/{package}/reject', [PackageController::class, 'reject']);
+    Route::post('packages/{package}/toggle-featured', [PackageController::class, 'toggleFeatured']);
 
     Route::get('support-packages', [SupportPackageController::class, 'index']);
     Route::post('support-packages', [SupportPackageController::class, 'store']);

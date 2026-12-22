@@ -53,6 +53,7 @@ class Package extends Model
         'discount_percent',
         'grades',
         'status',
+        'is_featured',
         'teacher_deleted_at',
         'submitted_at',
         'approved_at',
@@ -65,6 +66,7 @@ class Package extends Model
         return [
             'is_trial' => 'boolean',
             'is_flexible' => 'boolean',
+            'is_featured' => 'boolean',
             'max_sessions' => 'integer',
             'teacher_price' => 'decimal:2',
             'platform_margin_percent' => 'decimal:2',

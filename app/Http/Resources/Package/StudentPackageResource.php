@@ -51,6 +51,7 @@ class StudentPackageResource extends JsonResource
             'currency' => $this->currency,
             'discount_percent' => $this->discount_percent !== null ? (float) $this->discount_percent : null,
             'status' => $this->status,
+            'is_featured' => (bool) $this->is_featured,
             'curricula' => $this->whenLoaded('curricula'),
             // اسم خانة المادة (مثلاً "علوم متقدمة" أو "أمريكي - عالمي") لكل منهج من مناهج
             // الباقة — بنفس ترتيب curricula أعلاه، null لمنهج بلا تصنيف/خانة مطابقة لهاد

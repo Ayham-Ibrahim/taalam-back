@@ -53,8 +53,13 @@ class PackageBookableTest extends TestCase
         app(BookingService::class)->joinGroupPackage($secondStudent, $package->fresh());
     }
 
-    /** يبقى ظاهراً للطالب (موسوماً لاحقاً في الواجهة) بدل اختفائه بصمت — نفس فلسفة الباقة "المنتهية" */
-    public function test_a_group_package_with_a_cancelled_session_still_appears_in_the_listing(): void
+    /**
+     * بروفايل المعلم العام يخفيها كلياً — نفس فلسفة الباقة "المنتهية"
+     * (PublicPackageDiscoveryTest::test_a_group_package_whose_schedule_dates_all_passed_is_hidden_from_the_public_profile).
+     * صاحب حجز فعلي عليها بيضل يشوفها بقسم "باقاتي" (GET /bookings)، بما إنه
+     * مش معتمد على Package::scopeBookable() — خارج نطاق هذا التيست.
+     */
+    public function test_a_group_package_with_a_cancelled_session_is_hidden_from_the_public_profile(): void
     {
         [$teacher] = $this->createVerifiedTeacher();
         $sessionDate = Carbon::now()->addWeek();
@@ -77,7 +82,7 @@ class PackageBookableTest extends TestCase
 
         $response->assertStatus(200);
         $ids = collect($response->json('data'))->pluck('id');
-        $this->assertTrue($ids->contains($package->id));
+        $this->assertFalse($ids->contains($package->id));
     }
 
     /**
