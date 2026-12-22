@@ -122,7 +122,10 @@ class PackageController extends Controller
             ->visibleTo($request->user('sanctum'))
             ->with(['subject:id,name_ar', 'curricula:id,name_ar', 'stages', 'schedules'])
             ->latest()
-            ->paginate(20);
+            // الفرونت (packageService.getByTeacher) بيلف على كل الصفحات حتى
+            // آخرها فيضمن عرض كل باقات المعلم بلا سقف ثابت — افتراضي 20 هون
+            // بس لو ما انبعت per_page صراحة (توافق مع أي مستهلك قديم للـAPI)
+            ->paginate($request->integer('per_page', 20));
 
         $viewer = $this->viewerContext($request, $teacher, $packages->getCollection());
 
