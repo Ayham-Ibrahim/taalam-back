@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Teacher;
 
+use App\Models\AvailabilitySlot;
 use App\Models\Curriculum;
 use App\Models\Language;
 use App\Models\Subject;
@@ -61,6 +62,7 @@ class AdminCreatesTeacherAccountTest extends TestCase
             'curriculum_ids' => [$curriculum->id],
             'language_ids' => [$language->id],
         ])->assertStatus(200);
+        $this->fillRequiredProfile($teacher);
 
         Storage::fake('local');
         foreach (['identity', 'academic', 'experience'] as $type) {
@@ -128,5 +130,18 @@ class AdminCreatesTeacherAccountTest extends TestCase
         ]);
 
         $response->assertStatus(403);
+    }
+
+    /** الحقول الإلزامية الجديدة للمعلم المدرسي قبل الإرسال للمراجعة (TeacherService::missingForVerification) */
+    private function fillRequiredProfile(Teacher $teacher): void
+    {
+        $subject = Subject::firstOrCreate(['code' => 'required-subject'], ['name_ar' => 'مادة', 'education_type' => 'school']);
+        $curriculum = Curriculum::firstOrCreate(['code' => 'required-curriculum'], ['name_ar' => 'منهج']);
+        $teacher->subjects()->syncWithoutDetaching([$subject->id]);
+        $teacher->curricula()->syncWithoutDetaching([$curriculum->id]);
+        $language = Language::firstOrCreate(['code' => 'xx'], ['name_ar' => 'لغة']);
+        $teacher->languages()->syncWithoutDetaching([$language->id]);
+        $teacher->update(['grades' => [10], 'qualification' => 'bachelor', 'experience_years' => '1_3']);
+        AvailabilitySlot::firstOrCreate(['teacher_id' => $teacher->id, 'day_of_week' => 1]);
     }
 }

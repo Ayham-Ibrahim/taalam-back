@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Package\ApprovePackagePriceChangeRequest;
 use App\Http\Requests\Package\ApprovePackageRequest;
 use App\Http\Requests\Package\CreatePackageRequest;
+use App\Http\Requests\Package\CreateTeacherFlexiblePackageRequest;
 use App\Http\Requests\Package\RejectPackageRequest;
 use App\Http\Requests\Package\UpdateApprovedPackageRequest;
 use App\Http\Requests\Package\UpdatePackageRequest;
@@ -62,6 +63,13 @@ class PackageController extends Controller
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
             ->when($request->filled('audience'), fn ($q) => $q->where('audience', $request->string('audience')))
             ->when($request->filled('subject_id'), fn ($q) => $q->where('subject_id', $request->integer('subject_id')))
+            // بحث نصي (لوحة الأدمن): عنوان الباقة أو اسم المعلم أو المادة — على مستوى القاعدة لا الصفحة المحمّلة
+            ->when($request->filled('q'), function ($q) use ($request) {
+                $needle = '%'.trim($request->string('q')).'%';
+                $q->where(fn ($w) => $w->where('title', 'like', $needle)
+                    ->orWhereHas('teacher.user', fn ($u) => $u->where('name', 'like', $needle))
+                    ->orWhereHas('subject', fn ($s) => $s->where('name_ar', 'like', $needle)));
+            })
             // طلبات تغيير السعر بانتظار موافقة الأدمن
             ->when($request->boolean('pending_price_change'), fn ($q) => $q->whereNotNull('pending_teacher_price'))
             // منتقي باقات نمط "عرض خاص" بالهيرو (لوحة الأدمن) — يستثني الباقات
@@ -74,6 +82,14 @@ class PackageController extends Controller
             ->paginate($request->integer('per_page', 20));
 
         return $this->paginate($packages->through(fn (Package $package) => $this->resourceFor($package, $user)));
+    }
+
+    /** الأدمن يضيف باقة حرة معتمدة باسم معلم (PackageService::createFlexibleForTeacher) */
+    public function storeFlexibleForTeacher(CreateTeacherFlexiblePackageRequest $request, Teacher $teacher)
+    {
+        $package = $this->packageService->createFlexibleForTeacher($teacher, $request->user(), $request->validated());
+
+        return $this->success(new AdminPackageResource($package), 'تمت إضافة الباقة الحرة وإبلاغ المعلم', 201);
     }
 
     public function store(CreatePackageRequest $request)

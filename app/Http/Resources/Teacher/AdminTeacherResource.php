@@ -66,6 +66,7 @@ class AdminTeacherResource extends JsonResource
             'curricula' => $this->whenLoaded('curricula', fn () => $this->curricula->map(fn ($c) => ['id' => $c->id, 'name' => $c->name_ar])),
             'languages' => $this->whenLoaded('languages', fn () => $this->languages->map(fn ($l) => ['id' => $l->id, 'name' => $l->name_ar])),
             'majors' => $this->whenLoaded('majors', fn () => $this->majors->map(fn ($m) => ['id' => $m->id, 'name' => $m->name_ar])),
+            'grades' => $this->grades ?? [],
             'submittedAt' => optional($this->created_at)->toDateString(),
             'verifiedAt' => optional($this->verified_at)->toDateString(),
             'rejectionReason' => $this->rejection_reason,

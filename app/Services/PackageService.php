@@ -7,6 +7,7 @@ use App\Models\PackageSchedule;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\CampaignPackageAssigned;
+use App\Notifications\FlexiblePackageAddedByAdmin;
 use App\Support\CurriculumStageGrades;
 use App\Traits\LogsAuditEvents;
 use Illuminate\Support\Carbon;
@@ -21,7 +22,128 @@ class PackageService
         private readonly SettingsService $settings,
         private readonly NotificationService $notifications,
         private readonly PricingService $pricing,
+        private readonly PackageApprovalService $approval,
     ) {}
+
+    /**
+     * باقة حرة يضيفها الأدمن باسم معلم — باقة عامة عادية بكل شيء (المعلم يأخذ سعر ساعته
+     * ويعدّلها لاحقاً كأي باقة معتمدة عبر updateApproved)، لكنها تُعتمد فوراً بنسبة المنصة
+     * التي يحددها الأدمن بدل دورة مسودة→مراجعة. أيامها أيام توفّر المعلم بلا ساعات (ساعات
+     * توفّره العامة). قرار الأدمن يتجاوز سقف الحرة (assertFlexibleQuota) لكنها تُحسب منه بعدها.
+     */
+    public function createFlexibleForTeacher(Teacher $teacher, User $admin, array $data, bool $notify = true): Package
+    {
+        if ($teacher->isTrainingCenter() || ! $teacher->isVerified()) {
+            throw ValidationException::withMessages([
+                'teacher' => ['يجب أن يكون المعلم موثّقاً وليس مركزاً تدريبياً'],
+            ]);
+        }
+
+        $days = $teacher->availabilitySlots()->pluck('day_of_week')->map(fn ($d) => (int) $d)->unique()->sort()->values();
+
+        if ($days->isEmpty()) {
+            throw ValidationException::withMessages([
+                'schedules' => ['المعلم لم يحدد أيام توفّره بعد — الباقة الحرة تُتاح في أيام توفّره'],
+            ]);
+        }
+
+        $this->assertFlexibleRange((int) $data['sessions_count'], (int) $data['max_sessions']);
+
+        return DB::transaction(function () use ($teacher, $admin, $data, $days, $notify) {
+            $package = Package::create([
+                'teacher_id' => $teacher->id,
+                'schedule_timezone' => $teacher->loadMissing('user')->user->timezone ?? 'UTC',
+                'title' => $data['title'],
+                'grades' => ! empty($data['grades']) ? array_values($data['grades']) : null,
+                'description' => $data['description'] ?? null,
+                'subject_id' => $data['subject_id'],
+                'session_format' => 'individual',
+                'is_trial' => false,
+                'is_flexible' => true,
+                'capacity' => 1,
+                'sessions_count' => $data['sessions_count'],
+                'max_sessions' => $data['max_sessions'],
+                'teacher_price' => $data['teacher_price'],
+                'status' => 'pending_approval',
+                'submitted_at' => now(),
+            ]);
+
+            if (! empty($data['curriculum_ids'])) {
+                $package->curricula()->sync($data['curriculum_ids']);
+            }
+
+            $this->syncStages($package, null);
+
+            foreach ($days as $day) {
+                $package->schedules()->create(['day_of_week' => $day]);
+            }
+
+            $this->audit('package.flexible_created_by_admin', $package, [], [
+                'teacher_id' => $teacher->id,
+                'teacher_price' => (float) $package->teacher_price,
+                'sessions_count' => $package->sessions_count,
+                'max_sessions' => $package->max_sessions,
+            ], null, $admin->id);
+
+            // نفس اعتماد الباقات العادية: فحص نطاق النسبة وحساب سعر الطالب وعائد المنصة
+            $this->approval->approve($package, $admin, (float) $data['platform_margin_percent']);
+
+            if ($notify) {
+                DB::afterCommit(fn () => $this->notifications->send(
+                    $teacher->user,
+                    new FlexiblePackageAddedByAdmin($package),
+                    'package.flexible_added_by_admin',
+                ));
+            }
+
+            return $package->fresh(['curricula', 'stages', 'schedules', 'teacher.user:id,name', 'subject:id,name_ar']);
+        });
+    }
+
+    /**
+     * باقات حرة تلقائية عند توثيق المعلم (TeacherService::approve) — باقة لكل مادة من مواد
+     * ملفه، بالإعدادات: سعر المعلم للجلسة (افتراضياً 10) ونسبة المنصة (150% → 25 للطالب)
+     * والجلسات بين حد أدنى وأعلى (1–10). تحترم سقف الحرة لكل معلم (max_flexible_packages_per_teacher):
+     * لا تتجاوز المتبقي منه، والمادة التي لها باقة حرة عامة أصلاً تُتخطّى. بلا إشعار منفصل —
+     * إشعار التوثيق نفسه يصل المعلم.
+     *
+     * @return list<Package>
+     */
+    public function createAutoFlexiblePackages(Teacher $teacher, User $admin): array
+    {
+        if ($teacher->isTrainingCenter()) {
+            return [];
+        }
+
+        $remaining = $this->flexibleQuota($teacher)['remaining'];
+
+        $coveredSubjectIds = $teacher->packages()
+            ->where('is_flexible', true)
+            ->where('audience', Package::AUDIENCE_PUBLIC)
+            ->whereNull('teacher_deleted_at')
+            ->pluck('subject_id')
+            ->all();
+
+        $subjects = $teacher->subjects()->orderBy('subjects.id')->get()
+            ->reject(fn ($subject) => in_array($subject->id, $coveredSubjectIds))
+            ->take($remaining);
+
+        $data = [
+            'description' => 'باقة فردية مرنة — اختر عدد الجلسات الذي يناسبك ضمن الحدود المتاحة، وادفع سعر الجلسة × العدد.',
+            'sessions_count' => (int) $this->settings->get('auto_flexible_min_sessions', 1),
+            'max_sessions' => (int) $this->settings->get('auto_flexible_max_sessions', 10),
+            'teacher_price' => (float) $this->settings->get('auto_flexible_teacher_price', 10),
+            'platform_margin_percent' => (float) $this->settings->get('auto_flexible_margin_percent', 150),
+            'curriculum_ids' => $teacher->teacher_type === 'school' ? $teacher->curricula()->pluck('curricula.id')->all() : [],
+            'grades' => $teacher->teacher_type === 'school' ? ($teacher->grades ?? []) : [],
+        ];
+
+        return $subjects->map(fn ($subject) => $this->createFlexibleForTeacher($teacher, $admin, [
+            ...$data,
+            'title' => "باقة حرة – {$subject->name_ar}",
+            'subject_id' => $subject->id,
+        ], notify: false))->values()->all();
+    }
 
     /**
      * باقة حملة مخفضة ينشئها الأدمن باسم معلم — فردية دائماً، نشطة فوراً بلا دورة مراجعة
@@ -134,15 +256,31 @@ class PackageService
         return $package->fresh(['curricula', 'stages', 'schedules']);
     }
 
+    /**
+     * المسودة والمرفوضة — تعديل المرفوضة يعيدها مسودة ليُصلحها المعلم ويرسلها من جديد،
+     * ويبقى rejection_reason ظاهراً له حتى إعادة الإرسال (submitForApproval يمسحه).
+     */
     public function updateDraft(Package $package, array $data): Package
     {
-        if ($package->status !== 'draft') {
+        if (! in_array($package->status, ['draft', 'rejected'], true)) {
             throw ValidationException::withMessages([
                 'status' => ['هذا النموذج للمسودة فقط — الباقة المعتمدة يُعدَّل عنوانها ووصفها وسعرها وعدد جلساتها من تعديل الباقة المعتمدة'],
             ]);
         }
 
+        $wasRejected = $package->status === 'rejected';
+
         $data = $this->applyFlexibleValues($this->applyTrialPackageValues($data, $package->is_trial), $package->teacher, $package);
+
+        // المرفوضة لا تُحسب من سقف الحرة — عودتها مسودة حرة تستهلك منه من جديد
+        // (applyFlexibleValues لا يفحصه لباقة حرة أصلاً)
+        if ($wasRejected && $data['is_flexible'] && $package->is_flexible) {
+            $this->assertFlexibleQuota($package->teacher);
+        }
+
+        if ($wasRejected) {
+            $data['status'] = 'draft';
+        }
 
         $curriculumIds = $data['curriculum_ids'] ?? null;
         $stageIds = $data['stage_ids'] ?? null;
@@ -383,7 +521,7 @@ class PackageService
         return array_merge($data, ['is_flexible' => true, 'max_sessions' => $max]);
     }
 
-    /** حالات تُحسب من سقف الباقات الحرة — المرفوضة لا تُعدَّل بعد رفضها، والمؤرشفة انتهت */
+    /** حالات تُحسب من سقف الباقات الحرة — المرفوضة خارجه حتى يعدّلها المعلم فتعود مسودة، والمؤرشفة انتهت */
     private const FLEXIBLE_QUOTA_STATUSES = ['draft', 'pending_approval', 'active', 'full', 'disabled'];
 
     /**
@@ -561,13 +699,17 @@ class PackageService
 
     public function submitForApproval(Package $package): Package
     {
+        // المرفوضة لا تُرسل كما هي — تعديلها أولاً يعيدها مسودة (updateDraft)
         if ($package->status !== 'draft') {
             throw ValidationException::withMessages([
-                'status' => ['لا يمكن إرسال الباقة للمراجعة من هذه الحالة'],
+                'status' => [$package->status === 'rejected'
+                    ? 'عدّل الباقة المرفوضة أولاً ثم أرسلها للمراجعة'
+                    : 'لا يمكن إرسال الباقة للمراجعة من هذه الحالة'],
             ]);
         }
 
-        $package->update(['status' => 'pending_approval', 'submitted_at' => now()]);
+        // سبب رفض سابق (مرفوضة عُدّلت فعادت مسودة) يبقى ظاهراً حتى هنا
+        $package->update(['status' => 'pending_approval', 'submitted_at' => now(), 'rejection_reason' => null]);
 
         $this->audit('package.submitted', $package);
 
