@@ -270,6 +270,65 @@ class SiblingAccountTest extends TestCase
         $this->assertSame($primary->email, $primary->routeNotificationForMail());
     }
 
+    public function test_admin_can_add_a_sibling_to_a_student(): void
+    {
+        [$primary] = $this->createPrimaryStudent();
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)->postJson("/api/students/{$primary->student->id}/siblings", [
+            'name' => 'سارة',
+            'password' => 'Sara1234',
+            'password_confirmation' => 'Sara1234',
+            'education_type' => 'training',
+            'course_field_id' => $this->courseFieldId(),
+            'level' => 'beginner',
+        ])->assertStatus(201)
+            ->assertJsonPath('data.is_sibling_account', true)
+            ->assertJsonPath('data.primary_user_id', $primary->id);
+
+        $sibling = User::where('primary_user_id', $primary->id)->firstOrFail();
+        $this->assertDatabaseHas('students', ['user_id' => $sibling->id, 'created_by' => $admin->id]);
+
+        $this->actingAs($admin)->getJson("/api/students/{$primary->student->id}/siblings")
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.1.id', $sibling->id);
+    }
+
+    public function test_admin_adding_from_a_sibling_profile_links_to_the_primary(): void
+    {
+        [$primary] = $this->createPrimaryStudent();
+        $sibling = $this->createSibling($primary, 'Sibling123');
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)->postJson("/api/students/{$sibling->student->id}/siblings", [
+            'name' => 'سارة',
+            'password' => 'Sara1234',
+            'password_confirmation' => 'Sara1234',
+            'education_type' => 'training',
+            'course_field_id' => $this->courseFieldId(),
+            'level' => 'beginner',
+        ])->assertStatus(201)->assertJsonPath('data.primary_user_id', $primary->id);
+
+        $this->assertSame(2, User::where('primary_user_id', $primary->id)->count());
+    }
+
+    public function test_non_admin_cannot_add_a_sibling_through_the_admin_endpoint(): void
+    {
+        [$primary, $token] = $this->createPrimaryStudent();
+
+        $this->as($token)->postJson("/api/students/{$primary->student->id}/siblings", [
+            'name' => 'سارة',
+            'password' => 'Sara1234',
+            'password_confirmation' => 'Sara1234',
+            'education_type' => 'training',
+            'course_field_id' => $this->courseFieldId(),
+            'level' => 'beginner',
+        ])->assertForbidden();
+
+        $this->as($token)->getJson("/api/students/{$primary->student->id}/siblings")->assertForbidden();
+    }
+
     /**
      * @return array{0: User, 1: string}
      */
