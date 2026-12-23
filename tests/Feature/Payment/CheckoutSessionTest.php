@@ -113,6 +113,27 @@ class CheckoutSessionTest extends TestCase
         $this->assertLessThan(now()->addMinutes(40)->timestamp, $expiresAt);
     }
 
+    public function test_a_phone_only_student_gets_a_session_without_customer_email(): void
+    {
+        [$booking] = $this->pendingBooking();
+        $booking->student->user->update(['email' => '']);
+
+        $this->http->respond(['id' => 'cs_A', 'url' => 'https://stripe.test/A', 'status' => 'open']);
+        $this->service()->createCheckoutSessionForBooking($booking->fresh());
+
+        $this->assertArrayNotHasKey('customer_email', $this->http->requests[0]['params']);
+    }
+
+    public function test_a_student_with_an_email_still_has_it_prefilled(): void
+    {
+        [$booking] = $this->pendingBooking();
+
+        $this->http->respond(['id' => 'cs_A', 'url' => 'https://stripe.test/A', 'status' => 'open']);
+        $this->service()->createCheckoutSessionForBooking($booking);
+
+        $this->assertSame($booking->student->user->email, $this->http->requests[0]['params']['customer_email']);
+    }
+
     public function test_paying_an_older_session_is_matched_through_metadata_and_confirms_the_booking(): void
     {
         [$booking, $payment] = $this->pendingBooking();

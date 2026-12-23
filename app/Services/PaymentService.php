@@ -6,6 +6,7 @@ use App\Models\Booking;
 use App\Models\Enrollment;
 use App\Models\Payment;
 use App\Models\SupportPackagePurchase;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -49,7 +50,7 @@ class PaymentService
             'mode' => 'payment',
             ...$this->sessionExpiry($booking),
             'payment_method_types' => ['card'],
-            'customer_email' => $booking->student->user->contactEmail(),
+            ...$this->customerEmail($booking->student->user),
             'line_items' => [[
                 'quantity' => 1,
                 'price_data' => [
@@ -91,7 +92,7 @@ class PaymentService
             'mode' => 'payment',
             ...$this->sessionExpiry($enrollment),
             'payment_method_types' => ['card'],
-            'customer_email' => $enrollment->student->user->contactEmail(),
+            ...$this->customerEmail($enrollment->student->user),
             'line_items' => [[
                 'quantity' => 1,
                 'price_data' => [
@@ -135,7 +136,7 @@ class PaymentService
             'mode' => 'payment',
             ...$this->sessionExpiry($purchase),
             'payment_method_types' => ['card'],
-            'customer_email' => $purchase->student->user->contactEmail(),
+            ...$this->customerEmail($purchase->student->user),
             'line_items' => [[
                 'quantity' => 1,
                 'price_data' => [
@@ -366,6 +367,17 @@ class PaymentService
             ->min(now()->addHours(24)->subMinutes(5));
 
         return ['expires_at' => $expiresAt->timestamp];
+    }
+
+    /**
+     * Stripe يرفض customer_email الفارغ، فلا يُرسل إلا إن وُجد — وإلا تطلب صفحة
+     * الدفع الإيميل من الطالب نفسه (حسابات مسجّلة برقم الهاتف فقط).
+     */
+    private function customerEmail(User $user): array
+    {
+        $email = $user->contactEmail();
+
+        return $email ? ['customer_email' => $email] : [];
     }
 
     private function stripe(): StripeClient
