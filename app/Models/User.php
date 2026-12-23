@@ -157,7 +157,7 @@ class User extends Authenticatable
      */
     public function contactEmail(): ?string
     {
-        return $this->email ?? $this->primaryAccount?->email;
+        return $this->email ?: ($this->primaryAccount?->email ?: null);
     }
 
     public function routeNotificationForMail(): ?string
