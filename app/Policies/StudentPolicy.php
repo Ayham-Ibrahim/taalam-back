@@ -43,6 +43,12 @@ class StudentPolicy
         return $user->isAdmin();
     }
 
+    /** الأدمن فقط يعرض عائلة طالب ويضيف له إخوة (SiblingAccountService::addByAdmin) */
+    public function addSibling(User $user, Student $student): bool
+    {
+        return $user->isAdmin();
+    }
+
     /**
      * الأدمن يرى أي طالب، الطالب يرى نفسه، والمعلم يرى فقط طالباً له معه
      * حجز أو تسجيل فعلي — لا يرى ملفات طلاب لم يتعامل معهم إطلاقاً.

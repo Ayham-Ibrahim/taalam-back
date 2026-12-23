@@ -551,6 +551,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('students/{student}', [StudentController::class, 'update']);
     Route::put('students/{student}/account', [StudentController::class, 'updateAccount']);
     Route::put('students/{student}/password', [StudentController::class, 'resetPassword']);
+    Route::get('students/{student}/siblings', [StudentController::class, 'siblings']);
+    Route::post('students/{student}/siblings', [StudentController::class, 'addSibling']);
     Route::middleware('throttle:uploads')->post('students/{student}/avatar', [StudentController::class, 'uploadAvatar']);
     Route::delete('students/{student}/avatar', [StudentController::class, 'deleteAvatar']);
 

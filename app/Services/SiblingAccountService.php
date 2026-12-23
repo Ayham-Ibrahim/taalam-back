@@ -23,13 +23,32 @@ class SiblingAccountService
 {
     use LogsAuditEvents;
 
-    public function add(User $primary, array $data): User
+    /**
+     * الأدمن يضيف أخاً لعائلة طالب — من ملف أي فرد فيها: الأخ يُربط دائماً بالأساسي (مستوى واحد).
+     * حساب الزائر (حجز بلا حساب) لا يدخل المنصة أصلاً فلا عائلة له.
+     */
+    public function addByAdmin(User $member, array $data, User $admin): User
     {
+        $primary = $member->isSiblingAccount() ? $member->primaryAccount : $member;
+
+        if (! $primary || ! $primary->isStudent() || $primary->isGuestAccount()) {
+            throw ValidationException::withMessages([
+                'student' => ['لا يمكن إضافة أخ لهذا الحساب'],
+            ]);
+        }
+
+        return $this->add($primary, $data, $admin);
+    }
+
+    public function add(User $primary, array $data, ?User $actor = null): User
+    {
+        $actorId = $actor?->id ?? $primary->id;
+
         if (filled($data['password'] ?? null)) {
             $this->ensurePasswordFreeInFamily($primary, $data['password'], exceptSelf: false);
         }
 
-        return DB::transaction(function () use ($primary, $data) {
+        return DB::transaction(function () use ($primary, $data, $actorId) {
             // نفس الأسرة غالباً بنفس الموقع — يُورَث من الأساسي ما لم يُحدَّد للأخ
             $location = filled($data['country_id'] ?? null) || filled($data['region_id'] ?? null)
                 ? ['country_id' => $data['country_id'] ?? null, 'region_id' => $data['region_id'] ?? null]
@@ -65,12 +84,12 @@ class SiblingAccountService
                 'guardian_name' => $data['guardian_name'] ?? null,
                 'guardian_phone' => $data['guardian_phone'] ?? null,
                 ...$location,
-                'created_by' => $primary->id,
+                'created_by' => $actorId,
             ]);
 
             $sibling->setRelation('student', $student);
 
-            $this->audit('student.sibling_added', $student, [], ['primary_user_id' => $primary->id], null, $primary->id);
+            $this->audit('student.sibling_added', $student, [], ['primary_user_id' => $primary->id], null, $actorId);
 
             return $sibling;
         });

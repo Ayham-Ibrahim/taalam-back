@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Student;
 
 use App\Exports\StudentsExport;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Student\AdminAddSiblingRequest;
 use App\Http\Requests\Student\AdminResetStudentPasswordRequest;
 use App\Http\Requests\Student\AdminUpdateStudentAccountRequest;
 use App\Http\Requests\Student\CreateStudentAccountRequest;
@@ -11,8 +12,10 @@ use App\Http\Requests\Student\UpdateStudentProfileRequest;
 use App\Http\Requests\Student\UploadStudentAvatarRequest;
 use App\Http\Resources\Student\StudentIndexResource;
 use App\Http\Resources\Student\StudentProfileResource;
+use App\Http\Resources\UserResource;
 use App\Models\Student;
 use App\Services\AuthService;
+use App\Services\SiblingAccountService;
 use App\Services\StudentService;
 use App\Support\StudentLocationRules;
 use Illuminate\Database\Eloquent\Builder;
@@ -24,6 +27,7 @@ class StudentController extends Controller
     public function __construct(
         private readonly StudentService $studentService,
         private readonly AuthService $authService,
+        private readonly SiblingAccountService $siblings,
     ) {}
 
     /** الأدمن يضع كلمة المرور مباشرة — يوازي TeacherController::createAccount */
@@ -131,6 +135,26 @@ class StudentController extends Controller
         $this->studentService->resetPasswordByAdmin($student, $request->validated('password'), $request->user());
 
         return $this->success(null, 'تم تغيير كلمة مرور الطالب بنجاح، وأُرسلت له عبر البريد الإلكتروني');
+    }
+
+    /** عائلة الطالب (الأساسي ثم الإخوة) لقسم الإخوة في ملفه لدى الأدمن */
+    public function siblings(Request $request, Student $student)
+    {
+        $this->authorize('addSibling', $student);
+
+        $student->loadMissing('user');
+
+        return $this->success(UserResource::collection($this->siblings->family($student->user))->resolve($request));
+    }
+
+    /** الأدمن يضيف أخاً للطالب — يُربط بأساسي العائلة ولو أُضيف من ملف أحد الإخوة */
+    public function addSibling(AdminAddSiblingRequest $request, Student $student)
+    {
+        $student->loadMissing('user');
+
+        $sibling = $this->siblings->addByAdmin($student->user, $request->validated(), $request->user());
+
+        return $this->success(new UserResource($sibling), 'تمت إضافة الأخ بنجاح', 201);
     }
 
     /** الأدمن يرفع صورة نيابة عن طالب — يوازي TeacherController::uploadAvatar تماماً */
