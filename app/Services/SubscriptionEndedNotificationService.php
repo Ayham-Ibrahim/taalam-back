@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Booking;
 use App\Notifications\BookingSubscriptionEnded;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -11,7 +12,8 @@ use Throwable;
  * بريد انتهاء اشتراك الطالب بباقة: الاشتراك "منتهٍ" حين تنتهي كل جلساته (نفس تعريف
  * BookingService::assertNoOpenBookingForPackage الذي يسمح عندها بالاشتراك من جديد) — لا حين
  * يصير الحجز completed، فذلك لا يحدث إلا بتسجيل الحضور اليدوي. يُرسَل مرة واحدة لكل حجز
- * (bookings.subscription_ended_notified_at).
+ * (bookings.subscription_ended_notified_at)، ومعه صف متابعة التجديد (SubscriptionRenewalService). من
+ * حجز باقة جديدة منذ "بقيت جلسة واحدة" لا يصله البريد — جدّد قبل الانتهاء.
  */
 class SubscriptionEndedNotificationService
 {
@@ -27,7 +29,10 @@ class SubscriptionEndedNotificationService
      */
     private const MAX_DELAY_DAYS = 7;
 
-    public function __construct(private readonly NotificationService $notifications) {}
+    public function __construct(
+        private readonly NotificationService $notifications,
+        private readonly SubscriptionRenewalService $renewals,
+    ) {}
 
     public function sendPending(): int
     {
@@ -49,7 +54,7 @@ class SubscriptionEndedNotificationService
             ->whereNotExists(Booking::chainSessionsQuery(self::PAID_STATUSES)
                 ->whereNotIn('class_sessions.status', self::VOID_SESSION_STATUSES)
                 ->whereRaw("{$endExpression} > ?", [$now]))
-            ->with(['student.user.primaryAccount', 'package:id,title', 'teacher.user:id,name'])
+            ->with(['student.user.primaryAccount', 'package', 'teacher.user:id,name'])
             ->chunkById(100, function ($bookings) use (&$sent) {
                 foreach ($bookings as $booking) {
                     // يُعلَّم أولاً — فشل بريد واحد لا يعيد إرساله كل دورة
@@ -57,10 +62,24 @@ class SubscriptionEndedNotificationService
                         ->whereNull('subscription_ended_notified_at')
                         ->update(['subscription_ended_notified_at' => now()]);
 
-                    $recipient = $this->recipientFor($booking);
+                    if (! $claimed) {
+                        continue;
+                    }
 
-                    if ($claimed && $recipient && $this->sendSafely($recipient, $booking)) {
+                    // باقة التجربة خارج متابعة التجديد — بريد الانتهاء وحده كما كان
+                    $isTrial = (bool) $booking->package?->is_trial;
+                    // حجز بعد "بقيت جلسة واحدة" تجديدٌ سبق الانتهاء — لا دعوة للتجديد لمن جدّد
+                    $watchFrom = $booking->ending_soon_notified_at ? Carbon::parse($booking->ending_soon_notified_at) : now();
+                    $renewal = $isTrial ? null : $this->renewals->renewalBookingFor($booking, $watchFrom);
+
+                    $recipient = $this->renewals->recipientFor($booking);
+
+                    if (! $renewal && $recipient && $this->sendSafely($recipient, $booking)) {
                         $sent++;
+                    }
+
+                    if (! $isTrial) {
+                        $this->recordSafely($booking, $watchFrom, $renewal);
                     }
                 }
             });
@@ -68,25 +87,23 @@ class SubscriptionEndedNotificationService
         return $sent;
     }
 
-    /**
-     * بريد حساب الطالب (لا بريد منفصل لولي الأمر في المنصة). حساب الأخ بلا بريد → الحساب
-     * الأساسي الذي أضافه.
-     */
-    private function recipientFor(Booking $booking)
+    private function recordSafely(Booking $booking, Carbon $watchFrom, ?Booking $renewal): void
     {
-        $user = $booking->student?->user;
-
-        if (! $user) {
-            return null;
+        try {
+            $this->renewals->recordEnded($booking, $watchFrom, $renewal);
+        } catch (Throwable $e) {
+            Log::error('فشل تسجيل متابعة تجديد الاشتراك', ['booking_id' => $booking->id, 'exception' => $e->getMessage()]);
         }
-
-        return $user->email ? $user : $user->primaryAccount;
     }
 
     private function sendSafely($recipient, Booking $booking): bool
     {
         try {
-            $this->notifications->send($recipient, new BookingSubscriptionEnded($booking), 'booking.subscription_ended');
+            $this->notifications->send($recipient, new BookingSubscriptionEnded(
+                $booking,
+                $this->renewals->linkFor($booking, $recipient),
+                $this->renewals->heldSessionsCount($booking),
+            ), 'booking.subscription_ended');
 
             return true;
         } catch (Throwable $e) {

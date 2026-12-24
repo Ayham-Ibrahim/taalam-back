@@ -7,6 +7,7 @@ use App\Jobs\ExpireStaleBookingsJob;
 use App\Jobs\FetchSessionRecordingsJob;
 use App\Jobs\PrewarmBbbRoomsJob;
 use App\Jobs\SendChatUnreadAlertsJob;
+use App\Jobs\SendRenewalRemindersJob;
 use App\Jobs\SendSessionQualityRatingRequestsJob;
 use App\Jobs\SendSessionRemindersJob;
 use App\Jobs\SendSubscriptionEndedEmailsJob;
@@ -161,8 +162,12 @@ Schedule::job(new SendSessionQualityRatingRequestsJob)->everyMinute();
 // انتهت كل جلسات اشتراك الطالب بباقة: بريد لحسابه يدعوه للتجديد مع رابط بروفايل المعلم.
 Schedule::job(new SendSubscriptionEndedEmailsJob)->everyFiveMinutes();
 
-// بقيت جلسة واحدة في اشتراك الطالب: إشعار لكل الأدمنز (جرس + بريد) للتواصل معه للتجديد.
+// بقيت جلسة واحدة في اشتراك الطالب: إشعار لكل الأدمنز (جرس + بريد) للتواصل معه للتجديد،
+// ومعه دعوة للطالب وتنبيه للمعلم (renewal_reminders_enabled).
 Schedule::job(new SendSubscriptionEndingSoonNotificationsJob)->everyFiveMinutes();
+
+// تجديد الاشتراكات المنتهية: رصد التجديد، وتذكير الطالب بعد renewal_reminder_days، وتنبيه الأدمنز بعد renewal_admin_alert_days.
+Schedule::job(new SendRenewalRemindersJob)->hourly();
 
 // رسالة طالب لم يقرأها المعلم: تذكير للمعلم/الداعم بعد chat_unread_reminder_hours، ثم تنبيه للأدمن بعد chat_unread_admin_alert_hours.
 Schedule::job(new SendChatUnreadAlertsJob)->everyFiveMinutes();

@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\ChatUnreadAlertController;
 use App\Http\Controllers\Admin\ImportBatchController;
 use App\Http\Controllers\Admin\NotificationLogController;
+use App\Http\Controllers\Admin\SubscriptionRenewalController;
 use App\Http\Controllers\Admin\WhatsAppBroadcastController;
 use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Auth\AuthController;
@@ -582,6 +583,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('admin/whatsapp-broadcasts/{broadcast}/logs', [WhatsAppBroadcastController::class, 'logs']);
     Route::get('admin/chat-unread-alerts', [ChatUnreadAlertController::class, 'index']);
     Route::get('admin/chat-unread-alerts/{alert}', [ChatUnreadAlertController::class, 'show']);
+    // صفحة "لم يجدّدوا": الاشتراكات المنتهية وحالة متابعتها — stats قبل {renewal}
+    Route::get('admin/subscription-renewals/stats', [SubscriptionRenewalController::class, 'stats']);
+    Route::get('admin/subscription-renewals', [SubscriptionRenewalController::class, 'index']);
+    Route::patch('admin/subscription-renewals/{renewal}', [SubscriptionRenewalController::class, 'update']);
 
     Route::get('import-batches', [ImportBatchController::class, 'index']);
     Route::get('import-batches/{importBatch}', [ImportBatchController::class, 'show']);
