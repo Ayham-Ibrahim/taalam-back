@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\ChatUnreadAlertController;
 use App\Http\Controllers\Admin\ImportBatchController;
 use App\Http\Controllers\Admin\NotificationLogController;
+use App\Http\Controllers\Admin\WhatsAppBroadcastController;
 use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\Auth\PhoneAuthController;
@@ -572,6 +573,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('admin/featured-reviews/{featuredReview}/reorder', [FeaturedReviewController::class, 'reorder']);
     Route::get('admin/audit-log', [AuditLogController::class, 'index']);
     Route::get('admin/notification-logs', [NotificationLogController::class, 'index']);
+    Route::get('admin/whatsapp-broadcasts', [WhatsAppBroadcastController::class, 'index']);
+    Route::post('admin/whatsapp-broadcasts', [WhatsAppBroadcastController::class, 'store']);
+    Route::get('admin/whatsapp-broadcasts/templates', [WhatsAppBroadcastController::class, 'templates']);
+    Route::get('admin/whatsapp-broadcasts/users', [WhatsAppBroadcastController::class, 'users']);
+    Route::get('admin/whatsapp-broadcasts/options', [WhatsAppBroadcastController::class, 'options']);
+    Route::post('admin/whatsapp-broadcasts/preview', [WhatsAppBroadcastController::class, 'preview']);
+    Route::get('admin/whatsapp-broadcasts/{broadcast}/logs', [WhatsAppBroadcastController::class, 'logs']);
     Route::get('admin/chat-unread-alerts', [ChatUnreadAlertController::class, 'index']);
     Route::get('admin/chat-unread-alerts/{alert}', [ChatUnreadAlertController::class, 'show']);
 
