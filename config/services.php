@@ -56,6 +56,8 @@ return [
         'enabled' => env('WHATSAPP_ENABLED', false),
         'token' => env('WHATSAPP_TOKEN'),
         'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
+        // معرّف حساب واتساب للأعمال (WABA) — لجلب القوالب المعتمدة في صفحة رسائل الأدمن فقط
+        'business_account_id' => env('WHATSAPP_BUSINESS_ACCOUNT_ID'),
         'graph_version' => env('WHATSAPP_GRAPH_VERSION', 'v21.0'),
         'default_language' => env('WHATSAPP_DEFAULT_LANGUAGE', 'ar'),
         // قالب من فئة Authentication بزر "نسخ الرمز" — راجع WhatsAppMessage::otpCode

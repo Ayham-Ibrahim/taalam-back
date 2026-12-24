@@ -6,6 +6,8 @@ use App\Models\Booking;
 use App\Models\ClassSession;
 use App\Models\User;
 use App\Notifications\SubscriptionEndingSoon;
+use App\Notifications\SubscriptionLastSession;
+use App\Notifications\TeacherLastSessionNudge;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -15,6 +17,8 @@ use Throwable;
  * جلسة واحدة لم تنتهِ — نفس تعريف الجلسات في SubscriptionEndedNotificationService (عبر أسطر
  * الحضور، والملغاة لا تُحسب)، فيصل قبل بريد انتهاء الاشتراك للطالب بجلسة. مرة واحدة لكل حجز
  * (bookings.ending_soon_notified_at)؛ باقة بجلسة واحدة لا تمرّ بهذه المرحلة فلا إشعار لها.
+ * مع renewal_reminders_enabled يصل في نفس اللحظة الطالب (دعوة للتجديد قبل أن تتوقف الجلسات)
+ * والمعلم في الباقات الفردية (تنبيه بأنها آخر جلسة) — عدا باقات التجربة. راجع SubscriptionRenewalService.
  */
 class SubscriptionEndingSoonNotificationService
 {
@@ -22,7 +26,10 @@ class SubscriptionEndingSoonNotificationService
 
     private const VOID_SESSION_STATUSES = ['cancelled'];
 
-    public function __construct(private readonly NotificationService $notifications) {}
+    public function __construct(
+        private readonly NotificationService $notifications,
+        private readonly SubscriptionRenewalService $renewals,
+    ) {}
 
     public function sendPending(): int
     {
@@ -32,8 +39,9 @@ class SubscriptionEndingSoonNotificationService
         $sent = 0;
 
         $admins = User::query()->where('role', 'admin')->where('is_active', true)->get();
+        $remindParties = $this->renewals->enabled();
 
-        if ($admins->isEmpty()) {
+        if ($admins->isEmpty() && ! $remindParties) {
             return 0;
         }
 
@@ -48,8 +56,8 @@ class SubscriptionEndingSoonNotificationService
             ->whereExists($notVoid(Booking::chainSessionsQuery(self::PAID_STATUSES))->whereRaw("{$endExpression} <= ?", [$now]))
             // وبقيت جلسة واحدة بالضبط لم تنتهِ (قادمة أو جارية، بما فيها التعويضية والمؤجَّلة)
             ->where($notVoid(Booking::chainSessionsQuery(self::PAID_STATUSES))->selectRaw('COUNT(*)')->whereRaw("{$endExpression} > ?", [$now]), 1)
-            ->with(['student.user:id,name,phone', 'package:id,title', 'teacher.user:id,name'])
-            ->chunkById(100, function ($bookings) use ($admins, $notVoid, $endExpression, $now, &$sent) {
+            ->with(['student.user.primaryAccount', 'package', 'teacher.user'])
+            ->chunkById(100, function ($bookings) use ($admins, $remindParties, $notVoid, $endExpression, $now, &$sent) {
                 foreach ($bookings as $booking) {
                     // يُعلَّم أولاً — فشل إرسال لا يعيده كل دورة
                     $claimed = Booking::whereKey($booking->id)
@@ -67,13 +75,79 @@ class SubscriptionEndingSoonNotificationService
                         ->orderBy('scheduled_at')
                         ->first();
 
-                    if ($lastSession && $this->notifyAdmins($admins, $booking, $lastSession)) {
+                    if (! $lastSession) {
+                        continue;
+                    }
+
+                    $delivered = $this->notifyAdmins($admins, $booking, $lastSession);
+
+                    // باقة التجربة خارج متابعة التجديد — الأدمن وحده كما كان
+                    if ($remindParties && ! $booking->package?->is_trial) {
+                        $studentNotified = $this->notifyStudent($booking, $lastSession);
+                        // الفردية فقط: طلاب الجماعية ينتهون معاً في نفس الجلسة — رسالة للمعلم عن كل طالب منهم سيل
+                        $teacherNotified = $booking->package?->isIndividual() && $this->notifyTeacher($booking, $lastSession);
+                        $delivered = $delivered || $studentNotified || $teacherNotified;
+                    }
+
+                    if ($delivered) {
                         $sent++;
                     }
                 }
             });
 
         return $sent;
+    }
+
+    private function notifyStudent(Booking $booking, ClassSession $lastSession): bool
+    {
+        $recipient = $this->renewals->recipientFor($booking);
+
+        if (! $recipient) {
+            return false;
+        }
+
+        try {
+            $this->notifications->send($recipient, new SubscriptionLastSession(
+                $booking->id,
+                $booking->student?->user?->name ?? '',
+                $booking->teacher?->user?->name ?? '',
+                $booking->package?->title ?? '',
+                $this->renewals->heldSessionsCount($booking),
+                $lastSession->scheduled_at,
+                $this->renewals->linkFor($booking, $recipient, beforeEnd: true),
+            ), 'booking.subscription_last_session');
+
+            return true;
+        } catch (Throwable $e) {
+            Log::error('فشل إرسال تذكير آخر جلسة للطالب', ['booking_id' => $booking->id, 'exception' => $e->getMessage()]);
+
+            return false;
+        }
+    }
+
+    private function notifyTeacher(Booking $booking, ClassSession $lastSession): bool
+    {
+        $teacherUser = $booking->teacher?->user;
+
+        if (! $teacherUser) {
+            return false;
+        }
+
+        try {
+            $this->notifications->send($teacherUser, new TeacherLastSessionNudge(
+                $booking->id,
+                $booking->student_id,
+                $booking->student?->user?->name ?? '',
+                $booking->package?->title ?? '',
+                $lastSession->scheduled_at,
+            ), 'booking.teacher_last_session');
+
+            return true;
+        } catch (Throwable $e) {
+            Log::error('فشل إرسال تنبيه آخر جلسة للمعلم', ['booking_id' => $booking->id, 'exception' => $e->getMessage()]);
+
+            return false;
+        }
     }
 
     private function notifyAdmins(Collection $admins, Booking $booking, ClassSession $lastSession): bool

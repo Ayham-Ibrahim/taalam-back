@@ -8,6 +8,7 @@ class NotificationLog extends Model
 {
     protected $fillable = [
         'user_id',
+        'whatsapp_broadcast_id',
         'event',
         'channel',
         'subject',
@@ -26,5 +27,10 @@ class NotificationLog extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function whatsappBroadcast()
+    {
+        return $this->belongsTo(WhatsAppBroadcast::class);
     }
 }

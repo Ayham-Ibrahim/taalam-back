@@ -16,9 +16,12 @@ class NotificationService
 {
     public function __construct(private readonly SettingsService $settings) {}
 
-    public function send(mixed $notifiable, Notification $notification, string $event, ?int $delaySeconds = null): void
+    /**
+     * @param  array<string,mixed>  $logAttributes  أعمدة إضافية لسطور notification_logs (whatsapp_broadcast_id مثلاً)
+     */
+    public function send(mixed $notifiable, Notification $notification, string $event, ?int $delaySeconds = null, array $logAttributes = []): void
     {
-        $notification = $this->prepare($notifiable, $notification, $event);
+        $notification = $this->prepare($notifiable, $notification, $event, $logAttributes);
 
         if ($delaySeconds !== null && $delaySeconds > 0 && method_exists($notification, 'delay')) {
             $notification->delay($delaySeconds);
@@ -60,7 +63,7 @@ class NotificationService
         NotificationFacade::sendNow($notifiable, $this->prepare($notifiable, $notification, $event));
     }
 
-    private function prepare(mixed $notifiable, Notification $notification, string $event): Notification
+    private function prepare(mixed $notifiable, Notification $notification, string $event, array $logAttributes = []): Notification
     {
         $channels = method_exists($notification, 'via') ? $notification->via($notifiable) : [];
 
@@ -69,6 +72,7 @@ class NotificationService
 
         foreach ($channels as $channel) {
             $log = NotificationLog::create([
+                ...$logAttributes,
                 'user_id' => $notifiable->getKey(),
                 'event' => $event,
                 'channel' => $channel === 'mail' ? 'email' : $channel,

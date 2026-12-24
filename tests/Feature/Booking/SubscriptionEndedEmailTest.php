@@ -27,19 +27,21 @@ class SubscriptionEndedEmailTest extends TestCase
     public function test_student_is_emailed_once_when_the_last_session_ends(): void
     {
         Notification::fake();
-        [$teacher, $booking, $student] = $this->createBooking();
+        [, $booking, $student] = $this->createBooking();
         $this->addSession($booking, now()->subDays(2));
         $this->addSession($booking, now()->subMinutes(70));
 
         $service = app(SubscriptionEndedNotificationService::class);
         $this->assertSame(1, $service->sendPending());
 
-        Notification::assertSentTo($student->user, BookingSubscriptionEnded::class, function ($notification, $channels, $notifiable) use ($teacher) {
+        // فردي مدفوع ضمن مهلة التمديد: الرابط صفحة الاشتراك في لوحة الطالب حيث يمدّده
+        Notification::assertSentTo($student->user, BookingSubscriptionEnded::class, function ($notification, $channels, $notifiable) use ($booking) {
             $mail = $notification->toMail($notifiable);
 
-            return $channels === ['mail']
-                && $mail->actionUrl === frontend_url("/teacher/{$teacher->id}")
-                && str_contains(implode(' ', $mail->introLines), 'باقة اختبار');
+            return $channels === ['mail', 'database']
+                && $mail->actionUrl === frontend_url("/dashboard/student/packages/booking-{$booking->id}")
+                && str_contains(implode(' ', $mail->introLines), 'باقة اختبار')
+                && str_contains(implode(' ', $mail->introLines), 'attended 2 sessions');
         });
 
         // مرة واحدة فقط

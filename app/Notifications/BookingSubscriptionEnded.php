@@ -10,35 +10,56 @@ use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
 /**
- * بريد انتهاء اشتراك الطالب بباقة (استُهلكت كل جلساتها) — يدعوه لتجديد الاشتراك مع رابط
- * بروفايل المعلم الذي حجز عنده. يُرسَل لبريد حساب الطالب (لا بريد منفصل لولي الأمر في
- * المنصة)، ولحساب الأخ الأساسي إن كان الطالب حساب أخ بلا بريد.
+ * بريد وإشعار انتهاء اشتراك الطالب بباقة (استُهلكت كل جلساتها) — يدعوه للتجديد برابط
+ * SubscriptionRenewalService::linkFor (صفحة التمديد، أو الباقة نفسها بصفحة المعلم). يُرسَل لحساب
+ * الطالب (لا بريد منفصل لولي الأمر في المنصة)، ولحساب الأخ الأساسي إن كان الطالب حساب أخ بلا بريد.
  */
 class BookingSubscriptionEnded extends Notification implements ShouldQueue
 {
     use Queueable, TracksNotificationLog;
 
-    public function __construct(private readonly Booking $booking) {}
+    public function __construct(
+        private readonly Booking $booking,
+        private readonly string $link,
+        private readonly int $heldSessions,
+    ) {}
 
     public function via($notifiable): array
     {
-        return ['mail'];
+        return ['mail', 'database'];
     }
 
     public function toMail($notifiable): MailMessage
     {
-        $this->booking->loadMissing(['package:id,title', 'teacher.user:id,name', 'student.user:id,name']);
-
-        $studentName = $this->booking->student?->user?->name;
-        $packageTitle = $this->booking->package?->title;
-        $teacherName = $this->booking->teacher?->user?->name;
+        [$studentName, $packageTitle, $teacherName] = $this->names();
 
         return (new MailMessage)
             ->subject('Your package subscription has ended — renew to keep learning')
             ->greeting("Hello {$notifiable->name},")
-            ->line("{$studentName}'s subscription to the package \"{$packageTitle}\" with {$teacherName} has ended — all of its sessions have been completed.")
-            ->line('To keep the progress going, you can subscribe again to a new package with the same teacher.')
-            ->action('Renew with '.($teacherName ?? 'the teacher'), frontend_url("/teacher/{$this->booking->teacher_id}"))
+            ->line("{$studentName}'s subscription to the package \"{$packageTitle}\" with {$teacherName} has ended — {$studentName} attended {$this->heldSessions} ".($this->heldSessions === 1 ? 'session' : 'sessions').'.')
+            ->line('To keep the progress going, you can continue with the same teacher who already knows their level.')
+            ->action('Renew with '.($teacherName ?? 'the teacher'), $this->link)
             ->line('Thank you for learning with Taalam.');
+    }
+
+    public function toArray($notifiable): array
+    {
+        [$studentName, $packageTitle, $teacherName] = $this->names();
+
+        return [
+            'bookingId' => $this->booking->id,
+            'studentName' => $studentName,
+            'teacherName' => $teacherName,
+            'packageTitle' => $packageTitle,
+            'link' => $this->link,
+        ];
+    }
+
+    /** @return array{0: ?string, 1: ?string, 2: ?string} */
+    private function names(): array
+    {
+        $this->booking->loadMissing(['package:id,title', 'teacher.user:id,name', 'student.user:id,name']);
+
+        return [$this->booking->student?->user?->name, $this->booking->package?->title, $this->booking->teacher?->user?->name];
     }
 }

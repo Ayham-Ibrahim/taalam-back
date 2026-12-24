@@ -51,4 +51,42 @@ class WhatsAppClient
 
         return $response->json('messages.0.id');
     }
+
+    /**
+     * القوالب المعتمدة في حساب واتساب للأعمال (WABA) كما تعيدها Meta — لصفحة رسائل الأدمن.
+     *
+     * @return list<array<string,mixed>>
+     *
+     * @throws RuntimeException عند رفض Meta للطلب
+     */
+    public function approvedTemplates(): array
+    {
+        $url = sprintf(
+            'https://graph.facebook.com/%s/%s/message_templates',
+            config('services.whatsapp.graph_version'),
+            config('services.whatsapp.business_account_id'),
+        );
+        $query = ['status' => 'APPROVED', 'fields' => 'name,language,category,components,parameter_format', 'limit' => 100];
+        $templates = [];
+
+        // حدّ أمان للصفحات — حساب بأكثر من 500 قالب معتمد غير وارد
+        for ($page = 0; $url && $page < 5; $page++) {
+            $response = Http::withToken((string) config('services.whatsapp.token'))->timeout(10)->get($url, $query);
+
+            if ($response->failed()) {
+                throw new RuntimeException(sprintf(
+                    'WhatsApp API error (HTTP %d): %s',
+                    $response->status(),
+                    $response->json('error.message') ?? $response->body(),
+                ));
+            }
+
+            array_push($templates, ...($response->json('data') ?? []));
+            // رابط الصفحة التالية يحمل الاستعلام كاملاً
+            $url = $response->json('paging.next');
+            $query = [];
+        }
+
+        return $templates;
+    }
 }

@@ -359,6 +359,18 @@ class BookingService
         }
     }
 
+    /** نفس قواعد assertExtendable بلا استثناء — لاختيار رابط التجديد في رسائل التذكير */
+    public function canExtend(Booking $parent): bool
+    {
+        try {
+            $this->assertExtendable($parent->loadMissing('package'));
+
+            return true;
+        } catch (ValidationException) {
+            return false;
+        }
+    }
+
     /**
      * آخر لحظة يُقبل فيها تمديد الاشتراك: نهاية آخر جلسة غير ملغاة في السلسلة (الأصلي وتمديداته
      * المدفوعة) + booking_extension_window_days. null = بلا جلسات بعد (لا مهلة تُحسب).
