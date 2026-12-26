@@ -585,6 +585,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('admin/chat-unread-alerts/{alert}', [ChatUnreadAlertController::class, 'show']);
     // صفحة "لم يجدّدوا": الاشتراكات المنتهية وحالة متابعتها — stats قبل {renewal}
     Route::get('admin/subscription-renewals/stats', [SubscriptionRenewalController::class, 'stats']);
+    Route::get('admin/subscription-renewals/export', [SubscriptionRenewalController::class, 'export']);
     Route::get('admin/subscription-renewals', [SubscriptionRenewalController::class, 'index']);
     Route::patch('admin/subscription-renewals/{renewal}', [SubscriptionRenewalController::class, 'update']);
 

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Exports\SubscriptionRenewalsExport;
 use App\Http\Controllers\Controller;
 use App\Models\Setting;
 use App\Models\SubscriptionRenewal;
@@ -10,6 +11,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Maatwebsite\Excel\Facades\Excel;
 
 /**
  * صفحة "لم يجدّدوا" للأدمن: كل اشتراك انتهى مع حالة متابعته — قائمة عمل يومية للتواصل مع الطلاب،
@@ -24,33 +26,23 @@ class SubscriptionRenewalController extends Controller
     {
         $this->authorize('viewAny', Setting::class);
 
-        $request->validate($this->filterRules() + [
-            'status' => ['nullable', Rule::in(['pending', ...SubscriptionRenewal::MANUAL_STATUSES, SubscriptionRenewal::STATUS_RENEWED])],
-            'search' => ['nullable', 'string', 'max:100'],
+        $request->validate($this->listRules() + [
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
-        $renewals = $this->filtered($request)
-            ->with([
-                'student:id,user_id,guardian_phone',
-                'student.user:id,name,email,phone',
-                'teacher:id,user_id',
-                'teacher.user:id,name',
-                'package:id,title',
-                'followedUpBy:id,name',
-            ])
-            ->when($request->input('status') === 'pending', fn ($q) => $q->pending())
-            ->when($request->filled('status') && $request->input('status') !== 'pending', fn ($q) => $q->where('follow_up_status', $request->input('status')))
-            ->when($request->filled('search'), function ($q) use ($request) {
-                $like = '%'.addcslashes($request->string('search')->value(), '%_\\').'%';
-                $q->whereHas('student.user', fn ($u) => $u->where('name', 'like', $like)->orWhere('phone', 'like', $like));
-            })
-            // ما زال بانتظار المتابعة أولاً، ثم الأحدث انتهاءً
-            ->orderByRaw("follow_up_status IN ('renewed', 'not_interested') ASC")
-            ->latest('ended_at')
-            ->paginate($request->integer('per_page', 20));
+        $renewals = $this->listed($request)->paginate($request->integer('per_page', 20));
 
         return $this->paginate($renewals->through(fn (SubscriptionRenewal $renewal) => $this->present($renewal)));
+    }
+
+    /** نفس القائمة بفلاترها كلها (بلا ترقيم صفحات) كملف Excel */
+    public function export(Request $request)
+    {
+        $this->authorize('viewAny', Setting::class);
+
+        $request->validate($this->listRules());
+
+        return Excel::download(new SubscriptionRenewalsExport($this->listed($request)->get()), 'subscription-renewals.xlsx');
     }
 
     /** نسبة التجديد للاشتراكات المنتهية في الفترة، وأي رسالة سبقت كل تجديد */
@@ -124,6 +116,36 @@ class SubscriptionRenewalController extends Controller
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date', 'after_or_equal:from'],
         ];
+    }
+
+    private function listRules(): array
+    {
+        return $this->filterRules() + [
+            'status' => ['nullable', Rule::in(['pending', ...SubscriptionRenewal::MANUAL_STATUSES, SubscriptionRenewal::STATUS_RENEWED])],
+            'search' => ['nullable', 'string', 'max:100'],
+        ];
+    }
+
+    /** القائمة بفلاتر الحالة والبحث والفترة — ما زال بانتظار المتابعة أولاً، ثم الأحدث انتهاءً */
+    private function listed(Request $request): Builder
+    {
+        return $this->filtered($request)
+            ->with([
+                'student:id,user_id,guardian_phone',
+                'student.user:id,name,email,phone',
+                'teacher:id,user_id',
+                'teacher.user:id,name',
+                'package:id,title',
+                'followedUpBy:id,name',
+            ])
+            ->when($request->input('status') === 'pending', fn ($q) => $q->pending())
+            ->when($request->filled('status') && $request->input('status') !== 'pending', fn ($q) => $q->where('follow_up_status', $request->input('status')))
+            ->when($request->filled('search'), function ($q) use ($request) {
+                $like = '%'.addcslashes($request->string('search')->value(), '%_\\').'%';
+                $q->whereHas('student.user', fn ($u) => $u->where('name', 'like', $like)->orWhere('phone', 'like', $like));
+            })
+            ->orderByRaw("follow_up_status IN ('renewed', 'not_interested') ASC")
+            ->latest('ended_at');
     }
 
     private function filtered(Request $request): Builder

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Booking;
 
+use App\Exports\SubscriptionRenewalsExport;
 use App\Models\Booking;
 use App\Models\ClassSession;
 use App\Models\Package;
@@ -23,6 +24,7 @@ use App\Services\SubscriptionRenewalService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Maatwebsite\Excel\Facades\Excel;
 use Tests\TestCase;
 
 /**
@@ -305,6 +307,18 @@ class SubscriptionRenewalTest extends TestCase
             ->assertJsonPath('data.renewed', 1)
             ->assertJsonPath('data.pending', 1)
             ->assertJsonPath('data.renewed_after.ended', 1);
+
+        // التصدير بنفس فلاتر القائمة
+        Excel::fake();
+        $this->get('/api/admin/subscription-renewals/export?status=renewed')->assertOk();
+        Excel::assertDownloaded('subscription-renewals.xlsx', function (SubscriptionRenewalsExport $export) use ($renewedStudent) {
+            $rows = $export->sheets()[0]->array();
+
+            return count($rows) === 2
+                && $rows[0][0] === $renewedStudent->user->name
+                && $rows[0][7] === 'جدّد'
+                && $rows[0][14] === 'بعد بريد الانتهاء';
+        });
     }
 
     public function test_attended_count_skips_absences_and_sessions_replaced_by_a_makeup(): void
@@ -397,6 +411,40 @@ class SubscriptionRenewalTest extends TestCase
         app(SubscriptionRenewalService::class)->sendPending();
 
         $this->assertSame(0, SubscriptionRenewal::count());
+    }
+
+    public function test_backfill_records_past_subscriptions_without_sending_anything(): void
+    {
+        Notification::fake();
+        User::factory()->admin()->create();
+        [$past, $student] = $this->createBooking();
+        $this->addSession($past, now()->subDays(20));
+        [$renewedPast, $renewer] = $this->createBooking();
+        $this->addSession($renewedPast, now()->subDays(30));
+        $this->travel(-25)->days();
+        $next = $this->createBooking(student: $renewer)[0];
+        $this->travelBack();
+        // ما زالت مواعيد رسائله قائمة، والتجربة خارج المتابعة، والأقدم من --days خارج النطاق
+        $this->addSession($this->createBooking()[0], now()->subDays(5));
+        $this->addSession($this->createBooking(trial: true)[0], now()->subDays(20));
+        $this->addSession($this->createBooking()[0], now()->subDays(100));
+
+        $this->artisan('renewals:backfill')->assertSuccessful();
+
+        $this->assertSame(2, SubscriptionRenewal::count());
+        $record = SubscriptionRenewal::where('booking_id', $past->id)->sole();
+        $this->assertSame(SubscriptionRenewal::STATUS_NEW, $record->follow_up_status);
+        $this->assertSame($student->id, $record->student_id);
+        $renewed = SubscriptionRenewal::where('booking_id', $renewedPast->id)->sole();
+        $this->assertSame(SubscriptionRenewal::STATUS_RENEWED, $renewed->follow_up_status);
+        $this->assertSame($next->id, $renewed->renewed_booking_id);
+        $this->assertSame(SubscriptionRenewal::AFTER_ENDED, $renewed->renewed_after);
+
+        // ولا رسالة لاحقاً من job الساعة، والتكرار لا يضيف شيئاً
+        $this->assertSame(0, app(SubscriptionRenewalService::class)->sendPending());
+        $this->artisan('renewals:backfill')->assertSuccessful();
+        $this->assertSame(2, SubscriptionRenewal::count());
+        Notification::assertNothingSent();
     }
 
     public function test_non_admins_cannot_access_the_renewals_list(): void
