@@ -63,6 +63,9 @@ return [
         // قالب من فئة Authentication بزر "نسخ الرمز" — راجع WhatsAppMessage::otpCode
         'otp_template' => env('WHATSAPP_OTP_TEMPLATE'),
         'otp_language' => env('WHATSAPP_OTP_LANGUAGE', 'ar'),
+        // قالبا تذكيرات تجديد الاشتراك (فئة Utility) — راجع BookingSubscriptionEnded/RenewalReminder
+        'subscription_ended_template' => env('WHATSAPP_SUBSCRIPTION_ENDED_TEMPLATE'),
+        'renewal_reminder_template' => env('WHATSAPP_RENEWAL_REMINDER_TEMPLATE'),
     ],
 
     // دولة الأرقام المحلية بلا رمز دولة (بيانات قديمة) — راجع PhoneNormalizer
