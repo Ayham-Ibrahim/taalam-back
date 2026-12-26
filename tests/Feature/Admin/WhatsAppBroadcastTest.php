@@ -73,6 +73,25 @@ class WhatsAppBroadcastTest extends TestCase
         ]);
     }
 
+    public function test_named_template_variables_are_sent_with_their_names(): void
+    {
+        Http::fake([self::MESSAGES_URL => Http::response(['messages' => [['id' => 'wamid.1']]])]);
+        $student = $this->student('سارة', '971501111111');
+
+        $this->actingAs($this->admin)->postJson('/api/admin/whatsapp-broadcasts', [
+            'template' => 'taalam_marketing_discount',
+            'language' => 'ar_AE',
+            'parameter_format' => 'NAMED',
+            'parameters' => ['customer_name' => '{name}'],
+            'filters' => ['audience' => 'specific', 'user_ids' => [$student->user_id]],
+        ])->assertCreated();
+
+        Http::assertSent(fn (Request $request) => $request['template']['language']['code'] === 'ar_AE'
+            && $request['template']['components'][0]['parameters'] === [
+                ['type' => 'text', 'parameter_name' => 'customer_name', 'text' => 'سارة'],
+            ]);
+    }
+
     public function test_preview_combines_filters_and_counts_users_without_a_number(): void
     {
         $teacher = $this->teacher();
@@ -190,6 +209,13 @@ class WhatsAppBroadcastTest extends TestCase
                 'components' => [['type' => 'BODY', 'text' => '{{1}}، {{2}}']],
             ],
             [
+                'name' => 'taalam_marketing_discount',
+                'language' => 'ar_AE',
+                'category' => 'MARKETING',
+                'parameter_format' => 'NAMED',
+                'components' => [['type' => 'BODY', 'text' => 'أهلاً {{customer_name}}، خصم لك يا {{customer_name}}']],
+            ],
+            [
                 'name' => 'promo_image',
                 'language' => 'ar',
                 'category' => 'MARKETING',
@@ -201,7 +227,9 @@ class WhatsAppBroadcastTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.0.variables_count', 2)
             ->assertJsonPath('data.0.unsupported_reason', null)
-            ->assertJsonPath('data.1.unsupported_reason', 'ترويسة بصورة/ملف');
+            ->assertJsonPath('data.1.variables', ['customer_name'])
+            ->assertJsonPath('data.1.unsupported_reason', null)
+            ->assertJsonPath('data.2.unsupported_reason', 'ترويسة بصورة/ملف');
     }
 
     private function teacher(): Teacher

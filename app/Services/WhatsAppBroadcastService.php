@@ -61,15 +61,21 @@ class WhatsAppBroadcastService
             $header = $components->firstWhere('type', 'HEADER');
             $buttons = $components->firstWhere('type', 'BUTTONS')['buttons'] ?? [];
 
+            $named = ($template['parameter_format'] ?? 'POSITIONAL') === 'NAMED';
             $unsupported = match (true) {
-                ($template['parameter_format'] ?? 'POSITIONAL') === 'NAMED' => 'متغيرات بأسماء — يدعم الإرسال المتغيرات المرقّمة {{1}} فقط',
+                ($template['category'] ?? null) === 'AUTHENTICATION' => 'قالب رمز دخول — لإرسال كود التحقق فقط',
                 $header && ($header['format'] ?? 'TEXT') !== 'TEXT' => 'ترويسة بصورة/ملف',
                 $header && str_contains((string) ($header['text'] ?? ''), '{{') => 'ترويسة بمتغير',
                 collect($buttons)->contains(fn ($b) => str_contains((string) ($b['url'] ?? ''), '{{')) => 'زر برابط متغير',
                 default => null,
             };
 
-            preg_match_all('/\{\{(\d+)\}\}/', $body, $matches);
+            // أسماء المتغيرات بترتيب ظهورها (customer_name...) أو أرقامها (1، 2...) — بلا تكرار
+            preg_match_all($named ? '/\{\{\s*([a-z0-9_]+)\s*\}\}/' : '/\{\{(\d+)\}\}/', $body, $matches);
+            $variables = array_values(array_unique($matches[1]));
+            if (! $named) {
+                $variables = $variables === [] ? [] : array_map('strval', range(1, max(array_map('intval', $variables))));
+            }
 
             return [
                 'name' => $template['name'],
@@ -78,7 +84,9 @@ class WhatsAppBroadcastService
                 'header' => $header['text'] ?? null,
                 'body' => $body,
                 'footer' => $components->firstWhere('type', 'FOOTER')['text'] ?? null,
-                'variables_count' => $matches[1] === [] ? 0 : max(array_map('intval', $matches[1])),
+                'parameter_format' => $named ? 'NAMED' : 'POSITIONAL',
+                'variables' => $variables,
+                'variables_count' => count($variables),
                 'unsupported_reason' => $unsupported,
             ];
         }, $this->client->approvedTemplates());
@@ -137,7 +145,10 @@ class WhatsAppBroadcastService
             'created_by' => $admin->id,
             'template' => $data['template'],
             'language' => $data['language'],
-            'parameters' => array_values($data['parameters'] ?? []),
+            // متغيرات بأسماء تحفظ مفاتيحها (اسم => قيمة)، والمرقّمة قائمة بالترتيب
+            'parameters' => ($data['parameter_format'] ?? 'POSITIONAL') === 'NAMED'
+                ? $data['parameters'] ?? []
+                : array_values($data['parameters'] ?? []),
             'filters' => $data['filters'],
             'status' => 'queued',
         ]);

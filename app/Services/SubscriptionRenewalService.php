@@ -9,6 +9,7 @@ use App\Models\SubscriptionRenewal;
 use App\Models\User;
 use App\Notifications\RenewalFollowUpDue;
 use App\Notifications\RenewalReminder;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -86,6 +87,47 @@ class SubscriptionRenewalService
         ]);
 
         if ($renewal && $record->renewed_at === null) {
+            $this->markRenewed($record, $renewal);
+        }
+
+        return $record;
+    }
+
+    /**
+     * اشتراكات منتهية بلا صف متابعة — انتهت قبل إطلاق الميزة، أو قبله بقليل وأخذت بريد الانتهاء
+     * القديم (renewals:backfill). لا تشمل إلا ما فاتت مواعيد كل رسائله (بريد الانتهاء، والتذكير
+     * وتنبيه الأدمن مع مهلة تداركهما)، فلا يُرسَل لصفوفها شيء — ما انتهى بعدها يُضاف بتشغيل الأمر لاحقاً.
+     */
+    public function pastEndedWithoutRecord(Carbon $since): Builder
+    {
+        $closedDays = max(
+            SubscriptionEndedNotificationService::MAX_DELAY_DAYS,
+            (int) $this->settings->get('renewal_reminder_days', 3) + self::CATCH_UP_DAYS,
+            (int) $this->settings->get('renewal_admin_alert_days', 7) + self::CATCH_UP_DAYS,
+        ) + 1;
+        $endedBefore = now()->subDays($closedDays);
+        $end = 'DATE_ADD(class_sessions.scheduled_at, INTERVAL class_sessions.duration_min MINUTE)';
+
+        return Booking::query()
+            ->whereIn('status', self::PAID_STATUSES)
+            ->lastPaidInChain(self::PAID_STATUSES)
+            ->whereDoesntHave('package', fn ($p) => $p->where('is_trial', true))
+            ->whereNotExists(fn ($q) => $q->from('subscription_renewals')->whereColumn('subscription_renewals.booking_id', 'bookings.id'))
+            ->whereExists(Booking::chainSessionsQuery(self::PAID_STATUSES)
+                ->where('class_sessions.status', '!=', 'cancelled')
+                ->whereRaw("{$end} >= ?", [$since]))
+            ->whereNotExists(Booking::chainSessionsQuery(self::PAID_STATUSES)
+                ->where('class_sessions.status', '!=', 'cancelled')
+                ->whereRaw("{$end} > ?", [$endedBefore]));
+    }
+
+    /** صف متابعة لاشتراك من pastEndedWithoutRecord، مجدَّداً إن حجز الطالب بعده — بلا أي رسالة */
+    public function recordPast(Booking $booking): SubscriptionRenewal
+    {
+        $watchFrom = $booking->ending_soon_notified_at ? Carbon::parse($booking->ending_soon_notified_at) : now();
+        $record = $this->recordEnded($booking, $watchFrom, null);
+
+        if ($record->renewed_at === null && $renewal = $this->renewalBookingFor($booking, $record->watch_from)) {
             $this->markRenewed($record, $renewal);
         }
 

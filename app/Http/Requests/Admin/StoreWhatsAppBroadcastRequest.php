@@ -17,12 +17,30 @@ class StoreWhatsAppBroadcastRequest extends FormRequest
             // اسم القالب كما اعتُمد في WhatsApp Manager — Meta ترفض الاسم الخاطئ ويظهر الخطأ في سجل الحملة
             'template' => ['required', 'string', 'max:512', 'regex:/^[a-z0-9_]+$/'],
             'language' => ['required', 'string', 'max:16'],
-            // قيم {{1}}، {{2}}... بالترتيب — Meta ترفض متغيراً فارغاً
+            // POSITIONAL: قائمة قيم {{1}}، {{2}}... بالترتيب؛ NAMED: اسم المتغير => قيمته
+            'parameter_format' => ['nullable', 'in:POSITIONAL,NAMED'],
+            // Meta ترفض متغيراً فارغاً
             'parameters' => ['nullable', 'array', 'max:20'],
             'parameters.*' => ['required', 'string', 'max:1000'],
             'filters' => ['required', 'array'],
             ...WhatsAppBroadcastFiltersRequest::filterRules('filters.'),
         ];
+    }
+
+    public function after(): array
+    {
+        return [function ($validator) {
+            if ($this->input('parameter_format') !== 'NAMED') {
+                return;
+            }
+            foreach (array_keys((array) $this->input('parameters', [])) as $name) {
+                if (! is_string($name) || ! preg_match('/^[a-z0-9_]+$/', $name)) {
+                    $validator->errors()->add('parameters', 'أسماء متغيرات القالب غير صالحة');
+
+                    return;
+                }
+            }
+        }];
     }
 
     public function messages(): array

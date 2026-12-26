@@ -27,7 +27,7 @@ class SubscriptionEndedNotificationService
      * لا بريد لاشتراك انتهت آخر جلساته قبل هذه المدة — حتى لا يصل بريد عن كل الاشتراكات
      * القديمة عند أول تشغيل بعد النشر. الطبيعي أن يُرسَل خلال دقائق من انتهاء آخر جلسة.
      */
-    private const MAX_DELAY_DAYS = 7;
+    public const MAX_DELAY_DAYS = 7;
 
     public function __construct(
         private readonly NotificationService $notifications,

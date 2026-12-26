@@ -10,7 +10,7 @@ namespace App\Notifications\Messages;
  */
 class WhatsAppMessage
 {
-    /** @var list<string> */
+    /** @var list<array{text:string, name?:string}> */
     private array $bodyParameters = [];
 
     /** @var array<int,string> ترتيب الزر في القالب => الجزء المتغيّر من رابطه */
@@ -31,7 +31,21 @@ class WhatsAppMessage
     public function body(string|int|float ...$parameters): static
     {
         foreach ($parameters as $parameter) {
-            $this->bodyParameters[] = (string) $parameter;
+            $this->bodyParameters[] = ['text' => (string) $parameter];
+        }
+
+        return $this;
+    }
+
+    /**
+     * قالب بمتغيرات بأسماء ({{customer_name}}) لا أرقام — parameter_format=NAMED في WhatsApp Manager.
+     *
+     * @param  array<string, string|int|float>  $parameters  اسم المتغير => قيمته
+     */
+    public function namedBody(array $parameters): static
+    {
+        foreach ($parameters as $name => $value) {
+            $this->bodyParameters[] = ['name' => (string) $name, 'text' => (string) $value];
         }
 
         return $this;
@@ -65,7 +79,9 @@ class WhatsAppMessage
         if ($this->bodyParameters !== []) {
             $components[] = [
                 'type' => 'body',
-                'parameters' => array_map(fn (string $text) => ['type' => 'text', 'text' => $text], $this->bodyParameters),
+                'parameters' => array_map(fn (array $parameter) => isset($parameter['name'])
+                    ? ['type' => 'text', 'parameter_name' => $parameter['name'], 'text' => $parameter['text']]
+                    : ['type' => 'text', 'text' => $parameter['text']], $this->bodyParameters),
             ];
         }
 
