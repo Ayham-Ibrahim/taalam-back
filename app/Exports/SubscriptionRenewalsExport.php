@@ -8,7 +8,7 @@ use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 
 /**
- * صفحة "لم يجدّدوا" كملف Excel — نفس الصفوف بفلاترها (SubscriptionRenewalController::export).
+ * صفحة "لم يجدّدوا" كملف Excel — صف لكل طالب بنفس الفلاتر (RenewalFollowUpListService::students).
  */
 class SubscriptionRenewalsExport implements WithMultipleSheets
 {
@@ -20,17 +20,10 @@ class SubscriptionRenewalsExport implements WithMultipleSheets
         SubscriptionRenewal::STATUS_RENEWED => 'جدّد',
     ];
 
-    private const RENEWED_AFTER_LABELS = [
-        SubscriptionRenewal::AFTER_LAST_SESSION => 'قبل الانتهاء',
-        SubscriptionRenewal::AFTER_ENDED => 'بعد بريد الانتهاء',
-        SubscriptionRenewal::AFTER_REMINDER => 'بعد التذكير',
-        SubscriptionRenewal::AFTER_ADMIN_ALERT => 'بعد تنبيه الإدارة',
-    ];
-
     /**
-     * @param  Collection<int, SubscriptionRenewal>  $renewals  مع student.user وteacher.user وpackage وfollowedUpBy
+     * @param  Collection<int, array>  $students
      */
-    public function __construct(private readonly Collection $renewals) {}
+    public function __construct(private readonly Collection $students) {}
 
     public function sheets(): array
     {
@@ -38,34 +31,39 @@ class SubscriptionRenewalsExport implements WithMultipleSheets
             'الطالب',
             'البريد',
             'الهاتف',
-            'المعلم',
-            'الباقة',
-            'انتهى في',
+            'المواد المنتهية',
+            'لم يجدّد',
+            'جدّد',
+            'اشتراك جارٍ',
+            'آخر انتهاء',
             'أيام منذ الانتهاء',
             'المتابعة',
             'ملاحظة',
             'تابعه',
             'تاريخ المتابعة',
-            'تذكير الطالب',
-            'تنبيه الإدارة',
-            'جدّد في',
-            'جدّد بعد',
-        ], $this->renewals->map(fn (SubscriptionRenewal $renewal) => [
-            $renewal->student?->user?->name,
-            $renewal->student?->user?->email,
-            $renewal->student?->user?->phone ?: $renewal->student?->guardian_phone,
-            $renewal->teacher?->user?->name,
-            $renewal->package?->title,
-            $renewal->ended_at->format('Y-m-d H:i'),
-            (int) $renewal->ended_at->diffInDays(now()),
-            self::STATUS_LABELS[$renewal->follow_up_status] ?? $renewal->follow_up_status,
-            $renewal->note,
-            $renewal->followedUpBy?->name,
-            $renewal->followed_up_at?->format('Y-m-d H:i'),
-            $renewal->reminder_sent_at?->format('Y-m-d H:i'),
-            $renewal->admin_alerted_at?->format('Y-m-d H:i'),
-            $renewal->renewed_at?->format('Y-m-d H:i'),
-            self::RENEWED_AFTER_LABELS[$renewal->renewed_after] ?? null,
-        ])->all(), ['الإجمالي', $this->renewals->count(), '', '', '', '', '', '', '', '', '', '', '', '', ''])];
+        ], $this->students->map(fn (array $student) => [
+            $student['student']['name'],
+            $student['student']['email'],
+            $student['student']['phone'],
+            collect($student['subjects'])->map(fn (array $subject) => $this->subjectLine($subject))->implode("\n"),
+            collect($student['subjects'])->where('renewed', false)->count(),
+            collect($student['subjects'])->where('renewed', true)->count(),
+            collect($student['active_subscriptions'])
+                ->map(fn (array $booking) => implode(' — ', array_filter([$booking['subject'] ?? $booking['package'], $booking['teacher']])))
+                ->implode("\n") ?: 'لا يوجد',
+            $student['ended_at']->format('Y-m-d H:i'),
+            $student['days_since_ended'],
+            self::STATUS_LABELS[$student['follow_up_status']] ?? $student['follow_up_status'],
+            $student['note'],
+            $student['followed_up_by'],
+            $student['followed_up_at']?->format('Y-m-d H:i'),
+        ])->all(), ['الإجمالي', $this->students->count(), '', '', '', '', '', '', '', '', '', '', ''])];
+    }
+
+    private function subjectLine(array $subject): string
+    {
+        $name = implode(' — ', array_filter([$subject['subject'] ?? $subject['package'], $subject['teacher']]));
+
+        return "{$name} (انتهى {$subject['ended_at']->format('Y-m-d')}): ".($subject['renewed'] ? 'جدّد' : 'لم يجدّد');
     }
 }

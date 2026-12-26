@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Booking;
 use App\Models\ClassSession;
+use App\Models\Package;
 use App\Models\SessionAttendee;
 use App\Models\SubscriptionRenewal;
 use App\Models\User;
@@ -53,15 +54,18 @@ class SubscriptionRenewalService
     }
 
     /**
-     * أول حجز للطالب منذ $since يُعدّ تجديداً: عند أي معلم أو تمديد على نفس الاشتراك، مدفوع أو
-     * في طريقه للدفع. حجوزات التجربة لا تُعدّ.
+     * أول حجز للطالب منذ $since لنفس المادة يُعدّ تجديداً: عند أي معلم أو تمديد على نفس الاشتراك،
+     * مدفوع أو في طريقه للدفع — حجز مادة أخرى لا يجدّد هذه. باقة بلا مادة: أي حجز. حجوزات التجربة لا تُعدّ.
      */
     public function renewalBookingFor(Booking $booking, Carbon $since): ?Booking
     {
+        $subjectId = $booking->package_id ? Package::withTrashed()->whereKey($booking->package_id)->value('subject_id') : null;
+
         return Booking::query()
             ->where('student_id', $booking->student_id)
             ->whereKeyNot($booking->id)
             ->where('created_at', '>=', $since)
+            ->when($subjectId, fn ($q) => $q->whereHas('package', fn ($p) => $p->withTrashed()->where('subject_id', $subjectId)))
             ->where(fn ($q) => $q->whereIn('status', self::RENEWAL_STATUSES)
                 ->orWhere(fn ($p) => $p->where('status', 'pending_payment')
                     ->where(fn ($h) => $h->whereNull('hold_expires_at')->orWhere('hold_expires_at', '>', now()))))
