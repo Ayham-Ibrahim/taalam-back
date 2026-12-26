@@ -118,7 +118,9 @@ class SubscriptionRenewalService
                 ->whereRaw("{$end} >= ?", [$since]))
             ->whereNotExists(Booking::chainSessionsQuery(self::PAID_STATUSES)
                 ->where('class_sessions.status', '!=', 'cancelled')
-                ->whereRaw("{$end} > ?", [$endedBefore]));
+                ->whereRaw("{$end} > ?", [$endedBefore]))
+            // MySQL 8 يكرر الحجز نفسه مع ORDER BY id LIMIT (دفعات chunkById) لهذه الشروط — MariaDB لا
+            ->distinct();
     }
 
     /** صف متابعة لاشتراك من pastEndedWithoutRecord، مجدَّداً إن حجز الطالب بعده — بلا أي رسالة */
