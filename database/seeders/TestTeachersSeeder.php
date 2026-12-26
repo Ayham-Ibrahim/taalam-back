@@ -60,7 +60,7 @@ class TestTeachersSeeder extends Seeder
                     'status' => 'verified',
                     'verified_at' => now(),
                     'bio' => "معلم {$name} متخصص في تدريس الرياضيات لجميع المراحل الدراسية، بأسلوب شرح مبسّط ومتابعة فردية لكل طالب.",
-                    'qualification' => $qualifications[$i % count($qualifications)],
+                    'qualifications' => [$qualifications[$i % count($qualifications)]],
                     'experience_years' => $experiences[$i % count($experiences)],
                     'city' => self::CITIES[$i % count(self::CITIES)],
                     'teaching_methods' => ['شرح مباشر', 'حل واجبات'],

@@ -22,13 +22,16 @@ class Teacher extends Model
     /** نفس المنطق أيضاً — سجل خبرات سابقة يديره المعلم بنفسه (عنوان + فترة نصية) */
     public const MAX_EXPERIENCES = 10;
 
+    /** الترتيب الهرمي المعروض دائماً لمؤهلات المعلم، بغض النظر عن ترتيب اختيارها */
+    public const QUALIFICATION_ORDER = ['diploma', 'bachelor', 'master', 'phd', 'professional_cert'];
+
     /** حدّ معقول لعدد نوافذ التوفّر الأسبوعية (3 نوافذ × 7 أيام) */
     public const MAX_AVAILABILITY_TIMES = 21;
 
     protected $fillable = [
         'user_id',
         'teacher_type',
-        'qualification',
+        'qualifications',
         'experience_years',
         'bio',
         'teaching_philosophy_quote',
@@ -67,6 +70,19 @@ class Teacher extends Model
             if (! $teacher->slug) {
                 $user = User::find($teacher->user_id);
                 $teacher->slug = static::generateSlug($teacher->display_name_en ?: $user?->name);
+            }
+        });
+
+        // يضمن إنو ترتيب عرض المؤهلات ثابت دائماً (دبلوم ← بكالوريوس ← ماجستير ← دكتوراه
+        // ← شهادة مهنية) بغض النظر عن ترتيب اختيارها بالفورم — بلا تكرار لنفس القيمة.
+        static::saving(function (Teacher $teacher) {
+            if ($teacher->isDirty('qualifications') && is_array($teacher->qualifications)) {
+                $order = self::QUALIFICATION_ORDER;
+                $teacher->qualifications = collect($teacher->qualifications)
+                    ->unique()
+                    ->sortBy(fn ($q) => array_search($q, $order) === false ? count($order) : array_search($q, $order))
+                    ->values()
+                    ->all();
             }
         });
     }
@@ -108,6 +124,7 @@ class Teacher extends Model
     protected function casts(): array
     {
         return [
+            'qualifications' => 'array',
             'age_groups' => 'array',
             'teaching_methods' => 'array',
             'exam_prep' => 'array',

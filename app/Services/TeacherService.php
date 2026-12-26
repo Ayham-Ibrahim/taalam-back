@@ -305,6 +305,12 @@ class TeacherService
 
     public function addVideo(Teacher $teacher, array $data): TeacherVideo
     {
+        if ($teacher->videos()->count() >= Teacher::MAX_VIDEOS) {
+            throw ValidationException::withMessages([
+                'videos' => ['لا يمكن إضافة أكثر من '.Teacher::MAX_VIDEOS.' فيديوهات — احذف فيديو قديماً أولاً.'],
+            ]);
+        }
+
         $video = $teacher->videos()->create([
             'youtube_id' => $data['youtube_id'],
             'title' => $data['title'] ?? null,
@@ -456,7 +462,7 @@ class TeacherService
         }
 
         // لا مؤهل علمي للمركز التدريبي (لا يظهر له الحقل أصلاً)
-        if ($type !== 'training_center' && ! $teacher->qualification) {
+        if ($type !== 'training_center' && ! $teacher->qualifications) {
             $missing[] = 'المؤهل العلمي';
         }
 

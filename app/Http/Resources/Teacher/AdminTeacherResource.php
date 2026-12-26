@@ -43,7 +43,7 @@ class AdminTeacherResource extends JsonResource
             'teachingPhilosophyQuote' => $this->teaching_philosophy_quote,
             'teachingPhilosophyText' => $this->teaching_philosophy_text,
             'thankYouMessage' => $this->thank_you_message,
-            'qualification' => $this->qualification,
+            'qualifications' => $this->qualifications,
             'experienceYears' => $this->experience_years,
             'ageGroups' => $this->age_groups,
             'teachingMethods' => $this->teaching_methods,

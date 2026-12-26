@@ -30,7 +30,7 @@ class TeacherSearchController extends Controller
         $packageFilter = $this->packageFilter($filters);
 
         $teachers = Teacher::query()
-            ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.country_id', 'teachers.qualification', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
+            ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.country_id', 'teachers.qualifications', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
             ->where('status', 'verified')
             // من لديه باقة تحقق الفلاتر أولاً دائماً، ثم من يطابق ملفه فقط — وداخل كل
             // مجموعة يسري ترتيب المستخدم. بالاستعلام نفسه كي يصح عبر الصفحات.
@@ -203,7 +203,7 @@ class TeacherSearchController extends Controller
             ->groupBy('teacher_id');
 
         $teachers = Teacher::query()
-            ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.country_id', 'teachers.qualification', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
+            ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.country_id', 'teachers.qualifications', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
             ->where('teachers.status', 'verified')
             ->joinSub($subscriptionCounts, 'subs', 'subs.teacher_id', '=', 'teachers.id')
             ->with([
