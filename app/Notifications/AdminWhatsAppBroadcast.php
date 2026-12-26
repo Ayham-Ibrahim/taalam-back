@@ -20,7 +20,7 @@ class AdminWhatsAppBroadcast extends Notification implements ShouldQueue
     public const NAME_PLACEHOLDER = '{name}';
 
     /**
-     * @param  list<string>  $parameters
+     * @param  array<int|string, string>  $parameters  قائمة لمتغيرات {{1}}... أو اسم => قيمة لمتغيرات بأسماء
      */
     public function __construct(
         private readonly string $template,
@@ -35,9 +35,12 @@ class AdminWhatsAppBroadcast extends Notification implements ShouldQueue
 
     public function toWhatsApp(object $notifiable): WhatsAppMessage
     {
-        return (new WhatsAppMessage($this->template, $this->language))->body(...array_map(
+        $values = array_map(
             fn (string $value) => str_replace(self::NAME_PLACEHOLDER, (string) $notifiable->name, $value),
             $this->parameters,
-        ));
+        );
+        $message = new WhatsAppMessage($this->template, $this->language);
+
+        return array_is_list($values) ? $message->body(...$values) : $message->namedBody($values);
     }
 }
