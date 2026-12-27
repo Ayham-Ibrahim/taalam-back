@@ -57,22 +57,68 @@ class TeacherSearchTest extends TestCase
         $response = $this->getJson('/api/teachers/search?teacher_type=training_center');
 
         $response->assertStatus(200);
-        $this->assertSame([$center->id, $universityWithCourse->id], collect($response->json('data'))->pluck('id')->all());
+        // لا ترتيب ثابت هنا عمداً: teacher_type وحده لا يعطّل التقليب العشوائي
+        // بالصفحة الأولى (راجع اختبارات التقليب بالأسفل) — نتحقق من مجموعة
+        // المعلمين الظاهرين فقط، لا من ترتيبهم.
+        $this->assertEqualsCanonicalizing([$center->id, $universityWithCourse->id], collect($response->json('data'))->pluck('id')->all());
 
         // بحث الجامعيين نفسه لا يتغيّر: كل المدرسين الجامعيين
         $this->assertCount(3, $this->getJson('/api/teachers/search?teacher_type=university')->json('data'));
     }
 
+    /**
+     * بفلتر فعلي (subject_id هنا) يتعطّل التقليب العشوائي (راجع الاختبارات
+     * بالأسفل)، فيثبت ترتيب ranking_score المُتوقَّع — بخلاف البحث بلا أي
+     * فلتر الذي بات عشوائياً عمداً بالصفحة الأولى.
+     */
     public function test_search_orders_by_ranking_score_descending(): void
     {
+        $subject = Subject::create(['code' => 'ts-'.uniqid(), 'name_ar' => 'مادة']);
         $low = $this->createTeacher('school', 'verified', ranking: 10);
+        $low->subjects()->attach($subject->id);
         $high = $this->createTeacher('school', 'verified', ranking: 90);
+        $high->subjects()->attach($subject->id);
 
-        $response = $this->getJson('/api/teachers/search');
+        $response = $this->getJson("/api/teachers/search?subject_id={$subject->id}");
 
         $response->assertStatus(200);
         $ids = collect($response->json('data'))->pluck('id')->all();
         $this->assertSame([$high->id, $low->id], $ids);
+    }
+
+    /**
+     * طلب الليدر: تقليب عشوائي بالصفحة الأولى فقط، وفقط حين لا يطبَّق أي
+     * فلتر فعلي — teacher_type ليس فلتراً هنا (صفحات "أنواع التعليم" ترسله
+     * دائماً)، فيجب أن يبقى التقليب فعّالاً معه أيضاً.
+     */
+    public function test_search_shuffles_only_first_page_with_no_active_filters(): void
+    {
+        $teachers = collect(range(1, 8))->map(fn ($i) => $this->createTeacher('school', 'verified', ranking: $i * 10));
+
+        $orders = collect(range(1, 10))->map(
+            fn () => collect($this->getJson('/api/teachers/search')->json('data'))->pluck('id')->all()
+        );
+        $this->assertTrue($orders->unique()->count() > 1, 'توقعنا ترتيبين مختلفين على الأقل خلال 10 طلبات بلا أي فلتر.');
+
+        // teacher_type وحده لا يُعتبَر فلتراً يعطّل التقليب
+        $typeOrders = collect(range(1, 10))->map(
+            fn () => collect($this->getJson('/api/teachers/search?teacher_type=school')->json('data'))->pluck('id')->all()
+        );
+        $this->assertTrue($typeOrders->unique()->count() > 1, 'توقعنا تقليباً فعّالاً حتى مع teacher_type وحده.');
+
+        // أي فلتر فعلي (min_rating هنا) يعطّل التقليب فوراً
+        $filteredOrders = collect(range(1, 5))->map(
+            fn () => collect($this->getJson('/api/teachers/search?min_rating=0')->json('data'))->pluck('id')->all()
+        );
+        $this->assertSame(1, $filteredOrders->unique()->count(), 'الفلتر الفعلي يجب أن يوقف التقليب.');
+
+        // الصفحة الثانية لا تُقلَّب أبداً حتى بلا فلاتر
+        $secondPageOrders = collect(range(1, 5))->map(
+            fn () => collect($this->getJson('/api/teachers/search?page=2&per_page=4')->json('data'))->pluck('id')->all()
+        );
+        $this->assertSame(1, $secondPageOrders->unique()->count(), 'الصفحة الثانية يجب أن تبقى بترتيب ثابت.');
+
+        unset($teachers);
     }
 
     public function test_search_filters_by_subject(): void

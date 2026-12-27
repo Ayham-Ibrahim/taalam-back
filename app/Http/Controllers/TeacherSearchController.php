@@ -28,6 +28,15 @@ class TeacherSearchController extends Controller
         $filters = $request->validated();
         $sort = $filters['sort'] ?? 'rating';
         $packageFilter = $this->packageFilter($filters);
+        // طلب الليدر: تقليب عشوائي للترتيب بصفحة النتائج الأولى فقط، وفقط
+        // حين لا يطبّق المستخدم أي فلتر فعلي (teacher_type ليس فلتراً هنا —
+        // صفحات "أنواع التعليم" ترسله دائماً). الصفحة 2 فما فوق، أو أي فلتر
+        // أو ترتيب مختار صراحةً (students/oldest)، يلغي التقليب فوراً.
+        $hasActiveFilters = collect($filters)
+            ->only(['subject_id', 'curriculum_id', 'stage_id', 'grade', 'language_id', 'major_id', 'course_field_id', 'min_rating', 'min_price', 'max_price', 'city', 'q'])
+            ->filter(fn ($value) => $value !== null)
+            ->isNotEmpty();
+        $shuffle = $sort === 'rating' && ! $hasActiveFilters && $request->integer('page', 1) <= 1;
 
         $teachers = Teacher::query()
             ->select(['teachers.id', 'teachers.user_id', 'teachers.slug', 'teachers.teacher_type', 'teachers.bio', 'teachers.country_id', 'teachers.qualifications', 'teachers.experience_years', 'teachers.rating_avg', 'teachers.reviews_count', 'teachers.ranking_score', 'teachers.profile_completeness'])
@@ -97,7 +106,8 @@ class TeacherSearchController extends Controller
             // مؤكد/قائم/مكتمل أو تسجيل دورة مؤكد/جارٍ/مكتمل — لا كل من بدأ طلباً
             // أُلغي أو لم يُدفَع) عبر LEFT JOIN subquery مجمَّعة مسبقاً — معلم بلا
             // أي اشتراك تُرتَّب قيمته NULL تلقائياً في آخر الترتيب التنازلي بلا حاجة لـCOALESCE.
-            ->when($sort === 'students', function ($q) {
+            ->when($shuffle, fn ($q) => $q->inRandomOrder())
+            ->when(! $shuffle && $sort === 'students', function ($q) {
                 $unionQuery = Enrollment::query()
                     ->whereIn('status', ['confirmed', 'in_progress', 'completed'])
                     ->whereNotNull('student_id')
@@ -118,15 +128,16 @@ class TeacherSearchController extends Controller
                 $q->leftJoinSub($subscriptionCounts, 'subs', 'subs.teacher_id', '=', 'teachers.id')
                     ->orderByDesc('subs.student_count');
             })
-            ->when($sort === 'oldest', fn ($q) => $q->orderBy('teachers.created_at'))
+            ->when(! $shuffle && $sort === 'oldest', fn ($q) => $q->orderBy('teachers.created_at'))
             // تعادل بالتقييم (شائع جداً لمعلم جديد بلا مراجعات أصلاً، rating_avg=0 للجميع)
             // يُحسَم بـranking_score — نفس إشارة الجودة المركّبة (RankingService) يلي
             // تحل بالضبط مشكلة "معلم جديد بلا تقييمات" عبر اكتمال الملف وسرعة الرد، لا
             // مجرد ترتيبه الزمني بالتسجيل
-            ->when($sort === 'rating', fn ($q) => $q->orderByDesc('teachers.rating_avg')->orderByDesc('teachers.reviews_count')->orderByDesc('teachers.ranking_score'))
+            ->when(! $shuffle && $sort === 'rating', fn ($q) => $q->orderByDesc('teachers.rating_avg')->orderByDesc('teachers.reviews_count')->orderByDesc('teachers.ranking_score'))
             // كاسر تعادل ثابت — بدونه يعيد MySQL المتعادلين بترتيب غير محدد
-            // فيتكرر نفس المعلم بين الصفحات ويختفي غيره
-            ->orderByDesc('teachers.id')
+            // فيتكرر نفس المعلم بين الصفحات ويختفي غيره. لا يُضاف مع التقليب
+            // العشوائي (shuffle) كي لا يُبطل عشوائية RAND() بترتيب ثابت بعدها.
+            ->when(! $shuffle, fn ($q) => $q->orderByDesc('teachers.id'))
             ->paginate($request->integer('per_page', 20));
 
         $this->attachSearchAttributes(collect($teachers->items()));
