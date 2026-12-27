@@ -18,6 +18,13 @@ return [
         'key' => env('POSTMARK_API_KEY'),
     ],
 
+    // إحصائيات الزوار بلوحة تحكم الأدمن (GA4 Data API) — ملف الـservice account يُقرأ من
+    // storage/app/private (خارج git) لا .env، لأنه JSON كامل لا قيمة سطر واحد.
+    'google_analytics' => [
+        'property_id' => env('GOOGLE_ANALYTICS_PROPERTY_ID'),
+        'credentials_path' => storage_path('app/private/google-analytics-service-account.json'),
+    ],
+
     'resend' => [
         'key' => env('RESEND_API_KEY'),
     ],

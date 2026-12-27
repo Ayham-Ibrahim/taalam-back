@@ -8,6 +8,7 @@
     "require": {
         "php": "^8.2",
         "giggsey/libphonenumber-for-php-lite": "^9.0",
+        "google/analytics-data": "^0.29.0",
         "laravel/framework": "^12.0",
         "laravel/reverb": "^1.14",
         "laravel/sanctum": "^4.3",
