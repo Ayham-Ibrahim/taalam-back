@@ -587,7 +587,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('admin/subscription-renewals/stats', [SubscriptionRenewalController::class, 'stats']);
     Route::get('admin/subscription-renewals/export', [SubscriptionRenewalController::class, 'export']);
     Route::get('admin/subscription-renewals', [SubscriptionRenewalController::class, 'index']);
-    Route::patch('admin/subscription-renewals/{renewal}', [SubscriptionRenewalController::class, 'update']);
+    Route::patch('admin/subscription-renewals/students/{student}', [SubscriptionRenewalController::class, 'updateStudent']);
 
     Route::get('import-batches', [ImportBatchController::class, 'index']);
     Route::get('import-batches/{importBatch}', [ImportBatchController::class, 'show']);

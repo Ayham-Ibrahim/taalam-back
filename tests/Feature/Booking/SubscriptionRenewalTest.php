@@ -99,7 +99,7 @@ class SubscriptionRenewalTest extends TestCase
         app(SubscriptionEndingSoonNotificationService::class)->sendPending();
 
         $this->travel(10)->minutes();
-        $next = $this->createBooking(student: $student)[0];
+        $next = $this->createBooking(student: $student, subjectId: $booking->package->subject_id)[0];
 
         $this->travelTo($last->scheduled_at->clone()->addMinutes(70));
         $this->assertSame(0, app(SubscriptionEndedNotificationService::class)->sendPending());
@@ -141,7 +141,7 @@ class SubscriptionRenewalTest extends TestCase
 
         $this->travel(1)->days();
         // عند معلم آخر — يكفي
-        $this->createBooking(student: $student);
+        $this->createBooking(student: $student, subjectId: $booking->package->subject_id);
 
         $this->travel(3)->days();
         $this->assertSame(0, app(SubscriptionRenewalService::class)->sendPending());
@@ -152,6 +152,23 @@ class SubscriptionRenewalTest extends TestCase
         $this->assertSame(SubscriptionRenewal::AFTER_ENDED, $renewal->renewed_after);
     }
 
+    public function test_booking_another_subject_does_not_stop_the_reminder(): void
+    {
+        Notification::fake();
+        [$booking, $student] = $this->createBooking();
+        $this->addSession($booking, now()->subMinutes(90));
+        app(SubscriptionEndedNotificationService::class)->sendPending();
+
+        $this->travel(1)->days();
+        $this->createBooking(student: $student);
+
+        $this->travel(2)->days();
+        $this->travel(1)->hours();
+        $this->assertSame(1, app(SubscriptionRenewalService::class)->sendPending());
+        Notification::assertSentTo($student->user, RenewalReminder::class);
+        $this->assertSame(SubscriptionRenewal::STATUS_NEW, SubscriptionRenewal::sole()->follow_up_status);
+    }
+
     public function test_expired_unpaid_booking_does_not_count_as_renewal(): void
     {
         Notification::fake();
@@ -160,7 +177,7 @@ class SubscriptionRenewalTest extends TestCase
         app(SubscriptionEndedNotificationService::class)->sendPending();
 
         $this->travel(1)->days();
-        $unpaid = $this->createBooking(student: $student, status: 'pending_payment')[0];
+        $unpaid = $this->createBooking(student: $student, status: 'pending_payment', subjectId: $booking->package->subject_id)[0];
         $unpaid->update(['hold_expires_at' => now()->addMinutes(15)]);
 
         $this->travel(2)->days();
@@ -239,7 +256,7 @@ class SubscriptionRenewalTest extends TestCase
         $this->assertSame(0, app(SubscriptionRenewalService::class)->sendPending());
         Notification::assertNotSentTo($student->user, RenewalReminder::class);
 
-        $this->createBooking(student: $student);
+        $this->createBooking(student: $student, subjectId: $booking->package->subject_id);
         $this->travel(1)->hours();
         app(SubscriptionRenewalService::class)->sendPending();
         $this->assertSame(SubscriptionRenewal::STATUS_RENEWED, SubscriptionRenewal::sole()->follow_up_status);
@@ -260,52 +277,67 @@ class SubscriptionRenewalTest extends TestCase
             === frontend_url("/teacher/{$booking->teacher_id}?openPackage={$booking->package_id}#packages"));
     }
 
-    public function test_admin_lists_updates_and_measures_renewals(): void
+    public function test_admin_lists_one_row_per_student_with_renewals_by_subject(): void
     {
         Notification::fake();
         $admin = User::factory()->admin()->create();
         [$renewedBooking, $renewedStudent] = $this->createBooking();
         [$openBooking] = $this->createBooking();
-        $this->addSession($renewedBooking, now()->subMinutes(90));
-        $this->addSession($openBooking, now()->subMinutes(90));
+        [$otherSubjectBooking, $otherSubjectStudent] = $this->createBooking();
+        foreach ([$renewedBooking, $openBooking, $otherSubjectBooking] as $booking) {
+            $this->addSession($booking, now()->subMinutes(90));
+        }
         app(SubscriptionEndedNotificationService::class)->sendPending();
 
         $this->travel(1)->days();
-        $this->createBooking(student: $renewedStudent);
+        // نفس المادة عند معلم آخر = تجديد، ومادة أخرى لا تجدّد المادة المنتهية (وتظهر اشتراكاً جارياً)
+        $this->createBooking(student: $renewedStudent, subjectId: $renewedBooking->package->subject_id);
+        $physics = $this->createBooking(student: $otherSubjectStudent)[0];
+        $this->addSession($physics, now()->addDays(2));
         app(SubscriptionRenewalService::class)->sendPending();
 
-        $open = SubscriptionRenewal::where('booking_id', $openBooking->id)->sole();
-        $renewed = SubscriptionRenewal::where('booking_id', $renewedBooking->id)->sole();
+        // وكذلك الإشعارات: حجز مادة أخرى لا يوقف تذكير المادة المنتهية
+        $this->assertSame(SubscriptionRenewal::STATUS_NEW, SubscriptionRenewal::where('booking_id', $otherSubjectBooking->id)->value('follow_up_status'));
         $this->withToken($admin->createToken('t')->plainTextToken);
 
-        // بانتظار المتابعة أولاً
+        // بانتظار المتابعة أولاً — الطالب الذي حجز مادة أخرى لم يجدّد مادته
         $this->getJson('/api/admin/subscription-renewals')
             ->assertOk()
-            ->assertJsonCount(2, 'data')
-            ->assertJsonPath('data.0.id', $open->id)
-            ->assertJsonPath('data.0.follow_up_status', 'new');
+            ->assertJsonCount(3, 'data')
+            ->assertJsonPath('data.2.student.id', $renewedStudent->id)
+            ->assertJsonPath('data.2.follow_up_status', 'renewed')
+            ->assertJsonPath('data.2.subjects.0.renewed', true);
 
-        $this->getJson('/api/admin/subscription-renewals?status=pending')
+        $this->getJson("/api/admin/subscription-renewals?status=pending&active=with")
             ->assertOk()
-            ->assertJsonCount(1, 'data');
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.student.id', $otherSubjectStudent->id)
+            ->assertJsonPath('data.0.follow_up_status', 'new')
+            ->assertJsonPath('data.0.subjects.0.renewed', false)
+            ->assertJsonPath('data.0.active_subscriptions.0.booking_id', $physics->id);
 
-        $this->patchJson("/api/admin/subscription-renewals/{$open->id}", ['follow_up_status' => 'contacted', 'note' => 'سيرد غداً'])
+        $this->getJson('/api/admin/subscription-renewals?status=pending&active=without')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.active_subscriptions', []);
+
+        $this->patchJson("/api/admin/subscription-renewals/students/{$otherSubjectStudent->id}", ['follow_up_status' => 'contacted', 'note' => 'سيرد غداً'])
             ->assertOk()
             ->assertJsonPath('data.follow_up_status', 'contacted')
             ->assertJsonPath('data.note', 'سيرد غداً')
             ->assertJsonPath('data.followed_up_by', $admin->name);
 
-        $this->patchJson("/api/admin/subscription-renewals/{$renewed->id}", ['follow_up_status' => 'not_interested'])
+        $this->patchJson("/api/admin/subscription-renewals/students/{$renewedStudent->id}", ['follow_up_status' => 'not_interested'])
             ->assertUnprocessable();
 
-        $this->patchJson("/api/admin/subscription-renewals/{$open->id}", ['follow_up_status' => 'renewed'])
+        $this->patchJson("/api/admin/subscription-renewals/students/{$otherSubjectStudent->id}", ['follow_up_status' => 'renewed'])
             ->assertUnprocessable();
 
         $this->getJson('/api/admin/subscription-renewals/stats')
             ->assertOk()
-            ->assertJsonPath('data.total', 2)
+            ->assertJsonPath('data.total', 3)
             ->assertJsonPath('data.renewed', 1)
-            ->assertJsonPath('data.pending', 1)
+            ->assertJsonPath('data.pending', 2)
             ->assertJsonPath('data.renewed_after.ended', 1);
 
         // التصدير بنفس فلاتر القائمة
@@ -316,9 +348,31 @@ class SubscriptionRenewalTest extends TestCase
 
             return count($rows) === 2
                 && $rows[0][0] === $renewedStudent->user->name
-                && $rows[0][7] === 'جدّد'
-                && $rows[0][14] === 'بعد بريد الانتهاء';
+                && str_ends_with($rows[0][3], 'جدّد')
+                && $rows[0][9] === 'جدّد';
         });
+    }
+
+    public function test_student_with_two_ended_subjects_appears_once(): void
+    {
+        Notification::fake();
+        $admin = User::factory()->admin()->create();
+        [$math, $student] = $this->createBooking();
+        $physics = $this->createBooking(student: $student)[0];
+        $this->addSession($math, now()->subDays(1));
+        $this->addSession($physics, now()->subMinutes(90));
+        app(SubscriptionEndedNotificationService::class)->sendPending();
+        $this->assertSame(2, SubscriptionRenewal::count());
+
+        $this->withToken($admin->createToken('t')->plainTextToken)
+            ->getJson('/api/admin/subscription-renewals')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonCount(2, 'data.0.subjects');
+
+        // الحالة للطالب: تُحفظ على صفّي المادتين — "لا يرغب" توقف تذكيراتهما كما كانت
+        $this->patchJson("/api/admin/subscription-renewals/students/{$student->id}", ['follow_up_status' => 'not_interested'])->assertOk();
+        $this->assertSame(2, SubscriptionRenewal::where('follow_up_status', 'not_interested')->count());
     }
 
     public function test_attended_count_skips_absences_and_sessions_replaced_by_a_makeup(): void
@@ -403,7 +457,7 @@ class SubscriptionRenewalTest extends TestCase
         app(SubscriptionEndingSoonNotificationService::class)->sendPending();
 
         $this->travel(10)->minutes();
-        $extension = $this->createBooking(student: $student)[0];
+        $extension = $this->createBooking(student: $student, subjectId: $booking->package->subject_id)[0];
         $extension->update(['parent_booking_id' => $booking->id, 'teacher_id' => $booking->teacher_id, 'package_id' => $booking->package_id]);
 
         // النشر بعد هذا التمديد — لا صف له، وإلا تضخّمت نسبة التجديد
@@ -422,7 +476,7 @@ class SubscriptionRenewalTest extends TestCase
         [$renewedPast, $renewer] = $this->createBooking();
         $this->addSession($renewedPast, now()->subDays(30));
         $this->travel(-25)->days();
-        $next = $this->createBooking(student: $renewer)[0];
+        $next = $this->createBooking(student: $renewer, subjectId: $renewedPast->package->subject_id)[0];
         $this->travelBack();
         // ما زالت مواعيد رسائله قائمة، والتجربة خارج المتابعة، والأقدم من --days خارج النطاق
         $this->addSession($this->createBooking()[0], now()->subDays(5));
@@ -459,13 +513,13 @@ class SubscriptionRenewalTest extends TestCase
     /**
      * @return array{0: Booking, 1: Student, 2: Teacher}
      */
-    private function createBooking(int $sessions = 1, bool $trial = false, ?Student $student = null, string $status = 'confirmed', string $format = 'individual'): array
+    private function createBooking(int $sessions = 1, bool $trial = false, ?Student $student = null, string $status = 'confirmed', string $format = 'individual', ?int $subjectId = null): array
     {
         $teacher = Teacher::create(['user_id' => User::factory()->teacher()->create()->id, 'teacher_type' => 'school', 'status' => 'verified']);
         $package = Package::create([
             'teacher_id' => $teacher->id,
             'title' => 'باقة اختبار',
-            'subject_id' => Subject::create(['code' => 's-'.uniqid(), 'name_ar' => 'رياضيات'])->id,
+            'subject_id' => $subjectId ?? Subject::create(['code' => 's-'.uniqid(), 'name_ar' => 'رياضيات'])->id,
             'session_format' => $format,
             'capacity' => $format === 'group' ? 10 : 1,
             'sessions_count' => $sessions,
