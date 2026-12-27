@@ -23,7 +23,7 @@ class VerificationRequirementsTest extends TestCase
     public function test_qualification_experience_and_languages_are_required(): void
     {
         [$teacher, $token] = $this->teacherWithBioAndDocuments('school');
-        $teacher->update(['qualification' => null, 'experience_years' => null]);
+        $teacher->update(['qualifications' => null, 'experience_years' => null]);
         $teacher->languages()->detach();
 
         $message = $this->as($token)->postJson("/api/teachers/{$teacher->id}/submit-for-verification")
@@ -140,7 +140,7 @@ class VerificationRequirementsTest extends TestCase
         $user = User::factory()->teacher()->create();
         $teacher = Teacher::create([
             'user_id' => $user->id, 'teacher_type' => $type, 'status' => 'active_unverified', 'bio' => 'نبذة',
-            'qualification' => $type === 'training_center' ? null : 'bachelor', 'experience_years' => '3_5',
+            'qualifications' => $type === 'training_center' ? null : ['bachelor'], 'experience_years' => '3_5',
         ]);
         $teacher->languages()->attach(Language::firstOrCreate(['code' => 'ar'], ['name_ar' => 'العربية'])->id);
 

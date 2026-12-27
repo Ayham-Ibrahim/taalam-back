@@ -702,7 +702,7 @@ class TeacherInviteVerifyFlowTest extends TestCase
         $teacher->curricula()->syncWithoutDetaching([$curriculum->id]);
         $language = Language::firstOrCreate(['code' => 'xx'], ['name_ar' => 'لغة']);
         $teacher->languages()->syncWithoutDetaching([$language->id]);
-        $teacher->update(['grades' => [10], 'qualification' => 'bachelor', 'experience_years' => '1_3']);
+        $teacher->update(['grades' => [10], 'qualifications' => ['bachelor'], 'experience_years' => '1_3']);
         AvailabilitySlot::firstOrCreate(['teacher_id' => $teacher->id, 'day_of_week' => 1]);
     }
 }

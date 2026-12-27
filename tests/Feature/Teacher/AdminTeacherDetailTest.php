@@ -28,7 +28,7 @@ class AdminTeacherDetailTest extends TestCase
             'teacher_type' => 'school',
             'status' => 'pending_verification',
             'bio' => 'معلم متمرس',
-            'qualification' => 'master',
+            'qualifications' => ['master'],
             'experience_years' => '3_5',
         ]);
 
@@ -83,7 +83,7 @@ class AdminTeacherDetailTest extends TestCase
             'لا يمكن اعتماد المعلم قبل الموافقة على جميع الوثائق الثبوتية المطلوبة.',
         );
         $response->assertJsonPath('data.teacher.bio', 'معلم متمرس');
-        $response->assertJsonPath('data.teacher.qualification', 'master');
+        $response->assertJsonPath('data.teacher.qualifications', ['master']);
         $response->assertJsonPath('data.teacher.experienceYears', '3_5');
         $response->assertJsonPath('data.teacher.subjects.0.name', 'رياضيات');
         $response->assertJsonPath('data.teacher.curricula.0.name', 'وطني');

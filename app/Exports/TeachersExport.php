@@ -63,7 +63,9 @@ class TeachersExport implements WithMultipleSheets
             'type' => ['النوع', fn (Teacher $t) => self::TYPE_LABELS[$t->teacher_type] ?? $t->teacher_type],
             'status' => ['الحالة', fn (Teacher $t) => self::STATUS_LABELS[$t->status] ?? $t->status],
             'city' => ['المدينة', fn (Teacher $t) => $t->city ?? '—'],
-            'qualification' => ['المؤهل', fn (Teacher $t) => self::QUALIFICATION_LABELS[$t->qualification] ?? '—'],
+            'qualification' => ['المؤهل', fn (Teacher $t) => collect($t->qualifications ?? [])
+                ->map(fn ($q) => self::QUALIFICATION_LABELS[$q] ?? $q)
+                ->join('، ') ?: '—'],
             'experience' => ['سنوات الخبرة', fn (Teacher $t) => self::EXPERIENCE_LABELS[$t->experience_years] ?? '—'],
             'subjects' => ['المواد', fn (Teacher $t) => $names($t->subjects)],
             'curricula' => ['المناهج', fn (Teacher $t) => $names($t->curricula)],

@@ -29,7 +29,7 @@ class PublicTeacherResource extends JsonResource
             'country' => $this->whenLoaded('country', fn () => $this->country ? [
                 'id' => $this->country->id, 'name_ar' => $this->country->name_ar, 'code' => $this->country->code,
             ] : null),
-            'qualification' => $this->qualification,
+            'qualifications' => $this->qualifications,
             'experience_years' => $this->experience_years,
             'age_groups' => $this->age_groups,
             'teaching_methods' => $this->teaching_methods,
