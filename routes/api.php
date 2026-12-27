@@ -589,6 +589,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('admin/subscription-renewals/export', [SubscriptionRenewalController::class, 'export']);
     Route::get('admin/subscription-renewals', [SubscriptionRenewalController::class, 'index']);
     Route::patch('admin/subscription-renewals/{renewal}', [SubscriptionRenewalController::class, 'update']);
+    Route::patch('admin/subscription-renewals/students/{student}', [SubscriptionRenewalController::class, 'updateStudent']);
     // إحصائيات الزوار (GA4) — عدد الزوار، مصادرهم، أكثر الصفحات زيارة، الأجهزة
     Route::get('admin/visitor-analytics', [VisitorAnalyticsController::class, 'overview']);
 
