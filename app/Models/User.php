@@ -140,7 +140,7 @@ class User extends Authenticatable
         return $this->account_type === self::ACCOUNT_CAMPAIGN;
     }
 
-    /** جاء من حملة (دائم، يبقى بعد التحويل) — يرى باقات الحملة ويحق له حجز واحدة منها */
+    /** جاء من حملة (دائم، يبقى بعد التحويل) — يرى باقات حملته ويحجز منها حسب حدها (Campaign::admits) */
     public function isFromCampaign(): bool
     {
         return $this->campaign_id !== null;

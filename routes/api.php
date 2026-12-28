@@ -221,6 +221,7 @@ Route::get('support-packages/{supportPackage}/public', [PublicSupportPackageCont
 
 // صفحة هبوط الحملة الإعلانية والتسجيل من رابطها — بلا مصادقة عمداً
 Route::get('campaigns/{slug}', [CampaignController::class, 'show']);
+Route::get('campaigns/{slug}/packages', [CampaignPackageController::class, 'forCampaign']);
 Route::middleware('throttle:register')->post('campaigns/{slug}/register', [CampaignController::class, 'register']);
 
 // سياسة الخصوصية والشروط والأحكام — قراءة عامة، التعديل محمي ضمن مجموعة auth:sanctum أدناه
@@ -371,6 +372,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('admin/campaigns', [CampaignController::class, 'store']);
     Route::put('admin/campaigns/{campaign}', [CampaignController::class, 'update']);
     Route::post('admin/campaign-packages', [CampaignPackageController::class, 'store']);
+    Route::put('admin/campaign-packages/{package}', [CampaignPackageController::class, 'update']);
+    Route::put('admin/campaign-packages/{package}/campaign',[CampaignPackageController::class, 'assignCampaign']);
     Route::post('admin/teachers/{teacher}/flexible-packages', [PackageController::class, 'storeFlexibleForTeacher']);
     Route::post('bookings/{booking}/extend', [BookingController::class, 'extend']);
     Route::post('bookings/{booking}/extend-for-student', [BookingController::class, 'extendForStudent'])->name('bookings.extend-for-student');

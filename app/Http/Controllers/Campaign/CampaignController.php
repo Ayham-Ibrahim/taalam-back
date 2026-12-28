@@ -12,7 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 /**
- * الحملات الإعلانية: صفحة الهبوط والتسجيل من رابطها (عامّان)، وتحويل حساب الحملة لحساب
+ * الحملات الإعلانية: بيانات الرابط والتسجيل منه (عامّان — باقاتها في CampaignPackageController)، وتحويل حساب الحملة لحساب
  * طبيعي، وإدارة الحملات للأدمن.
  */
 class CampaignController extends Controller
@@ -31,6 +31,7 @@ class CampaignController extends Controller
             'name' => $campaign->name,
             'slug' => $campaign->slug,
             'is_open' => $campaign->isOpen(),
+            'audience' => $campaign->audience,
         ]);
     }
 
@@ -58,7 +59,7 @@ class CampaignController extends Controller
     {
         abort_unless($request->user()->isAdmin(), 403);
 
-        return $this->success(Campaign::withCount('users')->latest()->get());
+        return $this->success(Campaign::withCount(['users', 'packages'])->latest()->get());
     }
 
     public function store(Request $request)
@@ -69,7 +70,7 @@ class CampaignController extends Controller
 
         $campaign = Campaign::create([...$data, 'created_by' => $request->user()->id]);
 
-        return $this->success($campaign, 'تم إنشاء الحملة', 201);
+        return $this->success($campaign->fresh(), 'تم إنشاء الحملة', 201);
     }
 
     public function update(Request $request, Campaign $campaign)
@@ -90,6 +91,9 @@ class CampaignController extends Controller
         return [
             'name' => [$required, 'string', 'max:150'],
             'slug' => [$required, 'string', 'max:80', 'regex:/^[a-z0-9-]+$/', Rule::unique('campaigns', 'slug')->ignore($campaign?->id)],
+            'audience' => ['sometimes', Rule::in([Campaign::AUDIENCE_NEW_ACCOUNTS, Campaign::AUDIENCE_EVERYONE])],
+            // null = بلا حد
+            'max_uses_per_user' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:100'],
             'is_active' => ['sometimes', 'boolean'],
             'starts_at' => ['nullable', 'date'],
             'ends_at' => ['nullable', 'date', 'after:starts_at'],

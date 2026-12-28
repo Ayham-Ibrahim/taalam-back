@@ -50,6 +50,8 @@ class StudentPackageResource extends JsonResource
             'student_price' => $this->student_price !== null ? (float) $this->student_price : null,
             'currency' => $this->currency,
             'discount_percent' => $this->discount_percent !== null ? (float) $this->discount_percent : null,
+            // باقة الحملة: السعر قبل التخفيض (يُعرض مشطوباً) — null بلا سعر قديم
+            'original_price' => $this->original_price !== null ? (float) $this->original_price : null,
             'status' => $this->status,
             'is_featured' => (bool) $this->is_featured,
             'curricula' => $this->whenLoaded('curricula'),
@@ -77,7 +79,6 @@ class StudentPackageResource extends JsonResource
                 'sessions_remaining' => $booking->sessions_remaining,
             ] : null),
             'trial_used' => $this->when($this->viewer !== null, fn () => $this->viewer['trial_used']),
-            'campaign_right_used' => $this->when($this->viewer !== null, fn () => $this->viewer['campaign_right_used']),
         ];
     }
 }
