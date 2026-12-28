@@ -200,8 +200,10 @@ class PhoneOtpService
 
         $normalized = $this->normalize($phone);
 
-        // صاحب الرقم غالباً نسي أن له حساباً — يُوجَّه للدخول به بدل رسالة "مستخدم" مبهمة
-        if (! $this->phoneAvailable($normalized, null)) {
+        // صاحب الرقم غالباً نسي أن له حساباً — يُوجَّه للدخول به بدل رسالة "مستخدم" مبهمة. حساب
+        // ظل (guest) بنفس الرقم (مثلاً زائر اشترى باقة دعم) لا يُحتسَب هنا مسجَّلاً — التسجيل
+        // الحقيقي اللاحق يتحول هو نفسه (AuthService::createOrUpgradeGuestStudent)
+        if (! $this->phoneAvailable($normalized, null, excludeGuestAccounts: true)) {
             throw ReasonedValidationException::because(self::REASON_REGISTERED, [
                 'phone' => ['هذا الرقم مسجّل لحساب قائم — سجّل الدخول به بدل إنشاء حساب جديد'],
             ]);
@@ -225,6 +227,36 @@ class PhoneOtpService
         $normalized = $this->normalize($phone);
 
         $this->consumeCode($normalized, PhoneVerification::PURPOSE_REGISTER, $code, null);
+
+        return '+'.$normalized;
+    }
+
+    /**
+     * رمز شراء باقة دعم بلا حساب (رابط مشاركة) — بخلاف sendRegisterCode، الرقم هنا قد يخص
+     * حساباً مسجَّلاً أصلاً (نعيد استخدام حسابه بدل رفضه، راجع GuestSupportPackagePurchaseService)
+     * أو يكون رقماً جديداً كلياً — في الحالتين الرمز يُرسل بلا قيد "يجب أن يكون متاحاً".
+     */
+    public function sendGuestPurchaseCode(string $phone, ?string $ip): void
+    {
+        $this->assertEnabled();
+
+        $normalized = $this->normalize($phone);
+
+        $this->assertCanSend($normalized, PhoneVerification::PURPOSE_GUEST_PURCHASE, $ip);
+
+        $code = $this->issueCode($normalized, PhoneVerification::PURPOSE_GUEST_PURCHASE, null, $ip);
+
+        $this->deliverOrFail($normalized, $code);
+    }
+
+    /** يستهلك رمز شراء الضيف ويعيد الرقم بالصيغة المخزّنة (+971…) */
+    public function verifyGuestPurchaseCode(string $phone, string $code): string
+    {
+        $this->assertEnabled();
+
+        $normalized = $this->normalize($phone);
+
+        $this->consumeCode($normalized, PhoneVerification::PURPOSE_GUEST_PURCHASE, $code, null);
 
         return '+'.$normalized;
     }
@@ -391,9 +423,12 @@ class PhoneOtpService
         }
     }
 
-    private function phoneAvailable(string $normalized, ?User $user): bool
+    private function phoneAvailable(string $normalized, ?User $user, bool $excludeGuestAccounts = false): bool
     {
-        return Validator::make(['phone' => '+'.$normalized], ['phone' => [new UniquePhone($user?->id)]])->passes();
+        return Validator::make(
+            ['phone' => '+'.$normalized],
+            ['phone' => [new UniquePhone($user?->id, $excludeGuestAccounts)]],
+        )->passes();
     }
 
     private function assertPhoneAvailable(string $normalized, ?User $user): void

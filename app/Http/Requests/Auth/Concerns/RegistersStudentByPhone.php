@@ -29,7 +29,7 @@ trait RegistersStudentByPhone
         return [
             ...$rules,
             'email' => ['exclude'],
-            'phone' => ['required', 'string', 'max:25', 'regex:/^\+?[0-9\s\-()]{7,24}$/', new UniquePhone],
+            'phone' => ['required', 'string', 'max:25', 'regex:/^\+?[0-9\s\-()]{7,24}$/', new UniquePhone(excludeGuestAccounts: true)],
             'code' => ['required', 'string', 'digits:6'],
         ];
     }
