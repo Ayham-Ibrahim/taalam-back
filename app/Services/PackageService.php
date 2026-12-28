@@ -173,11 +173,13 @@ class PackageService
                 'session_format' => 'individual',
                 'is_trial' => false,
                 'audience' => Package::AUDIENCE_CAMPAIGN,
+                'campaign_id' => $data['campaign_id'],
                 'capacity' => 1,
                 'sessions_count' => $data['sessions_count'],
                 'teacher_price' => 0,
                 'platform_margin_percent' => 100,
                 'student_price' => $price,
+                'original_price' => $data['original_price'] ?? null,
                 'platform_revenue' => $price,
                 'grades' => ! empty($data['grades']) ? array_values($data['grades']) : null,
                 'status' => 'active',
@@ -196,6 +198,7 @@ class PackageService
 
             $this->audit('package.campaign_created', $package, [], [
                 'teacher_id' => $teacher->id,
+                'campaign_id' => $package->campaign_id,
                 'student_price' => $price,
                 'sessions_count' => $package->sessions_count,
             ], null, $admin->id);
@@ -206,7 +209,62 @@ class PackageService
                 'package.campaign_assigned',
             ));
 
-            return $package->fresh(['curricula', 'stages', 'schedules', 'teacher.user:id,name', 'subject:id,name_ar']);
+            return $package->fresh(['curricula', 'stages', 'schedules', 'teacher.user:id,name', 'subject:id,name_ar', 'campaign:id,name,slug']);
+        });
+    }
+
+    /** ربط باقة حملة بحملة (أو نقلها) — الحجوزات القائمة تبقى محسوبة على الحملة التي تتبعها الباقة الآن */
+    public function assignCampaign(Package $package, User $admin, int $campaignId): Package
+    {
+        $old = $package->campaign_id;
+
+        $package->update(['campaign_id' => $campaignId]);
+
+        $this->audit('package.campaign_linked', $package, ['campaign_id' => $old], ['campaign_id' => $campaignId], null, $admin->id);
+
+        return $package->fresh(['curricula', 'stages', 'schedules', 'teacher.user:id,name', 'subject:id,name_ar', 'campaign:id,name,slug']);
+    }
+
+    /**
+     * تعديل باقة حملة من الأدمن — بلا دورة موافقة (هو من يحدد سعرها أصلاً). كل الحقول تُستبدل
+     * بما فيها النوافذ والمناهج والصفوف (المراحل تُشتق منها — syncStages). الحجوزات القائمة لا
+     * تتأثر: مبلغها وعدد جلساتها ومواعيدها لقطة وقت الحجز، والتعديل يسري على الحجوزات الجديدة.
+     */
+    public function updateCampaignPackage(Package $package, User $admin, array $data): Package
+    {
+        if (! $package->isCampaign()) {
+            throw ValidationException::withMessages([
+                'package' => ['هذه ليست باقة حملة'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($package, $admin, $data) {
+            $price = round((float) $data['price'], 2);
+            $previous = $this->stageSource($package);
+            $old = $package->only(['title', 'campaign_id', 'sessions_count', 'student_price', 'original_price', 'grades']);
+
+            $package->update([
+                'campaign_id' => $data['campaign_id'],
+                'schedule_timezone' => $data['schedule_timezone'] ?? $package->schedule_timezone,
+                'title' => $data['title'],
+                'description' => $data['description'] ?? null,
+                'subject_id' => $data['subject_id'] ?? null,
+                'sessions_count' => $data['sessions_count'],
+                'student_price' => $price,
+                'original_price' => $data['original_price'] ?? null,
+                'platform_revenue' => $price,
+                'grades' => ! empty($data['grades']) ? array_values($data['grades']) : null,
+            ]);
+
+            $package->curricula()->sync($data['curriculum_ids'] ?? []);
+            $this->syncStages($package, $data['stage_ids'] ?? null, $previous);
+
+            $package->schedules()->delete();
+            $this->syncCampaignSchedules($package, $data['schedules']);
+
+            $this->audit('package.campaign_updated', $package, $old, $package->only(array_keys($old)), null, $admin->id);
+
+            return $package->fresh(['curricula', 'stages', 'schedules', 'teacher.user:id,name', 'subject:id,name_ar', 'campaign:id,name,slug']);
         });
     }
 

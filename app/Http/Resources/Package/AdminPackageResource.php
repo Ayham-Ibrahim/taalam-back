@@ -28,6 +28,11 @@ class AdminPackageResource extends JsonResource
             'is_trial' => (bool) $this->is_trial,
             // campaign: باقة حملة مخفضة — لحسابات الحملة فقط، مبلغها للمنصة والمعلم براتب ثابت
             'audience' => $this->audience ?? 'public',
+            // حملة باقة الحملة — null: باقة سابقة لم يربطها الأدمن بعد (مخفية عن الجميع)
+            'campaign_id' => $this->campaign_id,
+            'campaign' => $this->whenLoaded('campaign', fn () => $this->campaign ? [
+                'id' => $this->campaign->id, 'name' => $this->campaign->name, 'slug' => $this->campaign->slug,
+            ] : null),
             // منطقة ساعات schedules (start_time/end_time) — لازمة لعرض نوافذ باقة الحملة بمنطقة المشاهد
             'schedule_timezone' => $this->schedule_timezone,
             'capacity' => $this->capacity,
@@ -45,6 +50,8 @@ class AdminPackageResource extends JsonResource
             'price_change_rejection_reason' => $this->price_change_rejection_reason,
             'currency' => $this->currency,
             'discount_percent' => $this->discount_percent !== null ? (float) $this->discount_percent : null,
+            // باقة الحملة: السعر قبل التخفيض (يُعرض مشطوباً) — null بلا سعر قديم
+            'original_price' => $this->original_price !== null ? (float) $this->original_price : null,
             'status' => $this->status,
             'is_featured' => (bool) $this->is_featured,
             'teacher_deleted_at' => $this->teacher_deleted_at,

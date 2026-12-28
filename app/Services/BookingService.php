@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Jobs\CreateBbbRoomJob;
 use App\Models\Booking;
+use App\Models\Campaign;
 use App\Models\ClassSession;
 use App\Models\Enrollment;
 use App\Models\Package;
@@ -1191,17 +1192,26 @@ class BookingService
 
     /**
      * من يحق له حجز الباقة حسب جمهورها (الحجز الذاتي فقط — الأدمن يحجز يدوياً لمن يشاء):
-     * باقة الحملة لمن جاء من حملة فقط (ولو حوّل حسابه)، وحساب الحملة قبل تحويله لا يحجز
-     * الباقات العادية المدفوعة — يراها فقط. الباقة المجانية مستثناة: لا شيء يُدفع فيها.
+     * باقة الحملة لحملة سارية تقبل الحساب (Campaign::admits — العامة لأي حساب، والخاصة لمن
+     * سجّل من رابطها ولو حوّل حسابه)، وحساب الحملة قبل تحويله لا يحجز الباقات العادية
+     * المدفوعة — يراها فقط. الباقة المجانية مستثناة: لا شيء يُدفع فيها.
      */
     private function assertAudienceAllows(Student $student, Package $package): void
     {
         $user = $student->loadMissing('user')->user;
 
         if ($package->isCampaign()) {
-            if (! $user?->isFromCampaign()) {
+            $campaign = $package->loadMissing('campaign')->campaign;
+
+            if (! $campaign?->isOpen()) {
                 throw ValidationException::withMessages([
-                    'package' => ['هذه الباقة غير متاحة للحجز'],
+                    'package' => ['هذا العرض غير متاح للحجز حالياً'],
+                ]);
+            }
+
+            if (! $campaign->admits($user)) {
+                throw ValidationException::withMessages([
+                    'package' => ['هذا العرض متاح للحسابات الجديدة المسجلة من رابط الحملة فقط'],
                 ]);
             }
 
@@ -1223,7 +1233,8 @@ class BookingService
      *   وحساب الأخ (بلا بريد) يُحسب على بريد الحساب الأساسي، والزائر والمسجّل يتشاركان الحد.
      *   والحساب نفسه (وعائلته) يُفحص أيضاً — من سجّل برقمه بلا بريد لا يتكرر حقه.
      *   القفل على صف المعلم: كل طلبات تجربته تمر بالتتابع.
-     * - باقة الحملة: مرة واحدة لكل حساب على كل باقات الحملة مجتمعة. القفل على صف الطالب.
+     * - باقة الحملة: max_uses_per_user حجزاً لكل حساب على كل باقات حملتها مجتمعة (null = بلا
+     *   حد). القفل على صف الطالب.
      */
     private function assertOneTimeRightsAvailable(Student $student, Package $package): void
     {
@@ -1240,14 +1251,13 @@ class BookingService
         if ($package->isCampaign()) {
             Student::whereKey($student->id)->lockForUpdate()->first();
 
-            $used = Booking::where('student_id', $student->id)
-                ->whereNotIn('status', ['cancelled', 'expired'])
-                ->whereHas('package', fn ($q) => $q->campaignAudience())
-                ->exists();
+            $campaign = $package->loadMissing('campaign')->campaign;
 
-            if ($used) {
+            if ($this->campaignUsesLeft($student, $campaign) === 0) {
                 throw ValidationException::withMessages([
-                    'package' => ['يحق لك حجز باقة واحدة فقط من باقات الحملة وقد استخدمت هذا الحق'],
+                    'package' => [$campaign->max_uses_per_user === 1
+                        ? 'يحق لك حجز باقة واحدة فقط من باقات هذه الحملة وقد استخدمت هذا الحق'
+                        : "يحق لك حجز {$campaign->max_uses_per_user} باقات من هذه الحملة وقد استنفدتها"],
                 ]);
             }
         }
@@ -1280,13 +1290,22 @@ class BookingService
             ->exists();
     }
 
-    /** هل استخدم الحساب حقه في باقة الحملة — للعرض في قائمة باقات الحملة */
-    public function campaignRightUsed(Student $student): bool
+    /**
+     * الحجوزات المتبقية للحساب من باقات الحملة — null = بلا حد. الطلب الملغى/المنتهي لا يُحسب.
+     * للفحص الملزم (assertOneTimeRightsAvailable) وللعرض في صفحة الحملة وملف المعلم.
+     */
+    public function campaignUsesLeft(Student $student, Campaign $campaign): ?int
     {
-        return Booking::where('student_id', $student->id)
+        if ($campaign->max_uses_per_user === null) {
+            return null;
+        }
+
+        $used = Booking::where('student_id', $student->id)
             ->whereNotIn('status', ['cancelled', 'expired'])
-            ->whereHas('package', fn ($q) => $q->campaignAudience())
-            ->exists();
+            ->whereHas('package', fn ($q) => $q->where('packages.campaign_id', $campaign->id))
+            ->count();
+
+        return max(0, $campaign->max_uses_per_user - $used);
     }
 
     /** فحص الباقة المجانية لطالب مسجّل — بريده وحساب عائلته معاً (assertOneTimeRightsAvailable، وللعرض في ملف المعلم) */
