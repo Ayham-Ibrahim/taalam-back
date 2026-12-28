@@ -43,14 +43,14 @@ class PackageController extends Controller
 
         $packages = Package::query()
             ->select([
-                'id', 'teacher_id', 'title', 'subject_id', 'session_format', 'is_flexible', 'is_trial', 'capacity',
+                'id', 'teacher_id', 'title', 'description', 'subject_id', 'session_format', 'is_flexible', 'is_trial', 'capacity',
                 'enrolled_count', 'sessions_count', 'max_sessions',
-                'teacher_price', 'platform_margin_percent', 'student_price', 'platform_revenue',
+                'teacher_price', 'platform_margin_percent', 'student_price', 'original_price', 'platform_revenue',
                 'currency', 'discount_percent', 'grades', 'status', 'teacher_deleted_at', 'submitted_at', 'approved_at',
-                'approved_by', 'rejection_reason', 'created_at', 'audience', 'schedule_timezone',
+                'approved_by', 'rejection_reason', 'created_at', 'audience', 'campaign_id', 'schedule_timezone',
                 'pending_teacher_price', 'price_change_requested_at', 'price_change_rejection_reason',
             ])
-            ->with(['teacher:id,user_id,teacher_type', 'teacher.user:id,name', 'subject:id,name_ar', 'curricula:id,name_ar', 'schedules'])
+            ->with(['teacher:id,user_id,teacher_type', 'teacher.user:id,name', 'subject:id,name_ar', 'curricula:id,name_ar', 'schedules', 'campaign:id,name,slug'])
             // can_delete بالـ Resource — نفس شرط PackageService::delete (حتى الحجوزات المحذوفة ناعماً)
             ->withExists(['bookings as has_bookings' => fn ($q) => $q->withTrashed()])
             ->when(! $user->isAdmin(), fn ($q) => $q->whereHas('teacher', fn ($t) => $t->where('user_id', $user->id)))
@@ -118,8 +118,8 @@ class PackageController extends Controller
         $packages = Package::query()
             ->where('teacher_id', $teacher->id)
             ->bookable()
-            // مسار عام بلا auth:sanctum — التوكن (إن أُرسل) يُقرأ يدوياً: باقات الحملة لحسابات الحملة فقط
-            ->visibleTo($request->user('sanctum'))
+            // باقات الحملة لا تظهر في ملف المعلم لأحد — تُعرض وتُحجز من رابط حملتها فقط
+            ->publicAudience()
             ->with(['subject:id,name_ar', 'curricula:id,name_ar', 'stages', 'schedules'])
             ->latest()
             // الفرونت (packageService.getByTeacher) بيلف على كل الصفحات حتى
@@ -149,9 +149,8 @@ class PackageController extends Controller
 
         $bookings = $this->bookingService->openBookingsForPackages($student, $packages->pluck('id')->all());
         $trialUsed = $packages->contains('is_trial', true) && $this->bookingService->trialUsedByStudent($student, $teacher->id);
-        $campaignRightUsed = $packages->contains(fn (Package $p) => $p->isCampaign()) && $this->bookingService->campaignRightUsed($student);
 
-        return function (Package $package) use ($bookings, $trialUsed, $campaignRightUsed) {
+        return function (Package $package) use ($bookings, $trialUsed) {
             $booking = $bookings->get($package->id);
 
             return [
@@ -161,7 +160,6 @@ class PackageController extends Controller
                     ? $this->bookingService->requestedSlotAt($booking)
                     : null,
                 'trial_used' => $package->is_trial && $trialUsed,
-                'campaign_right_used' => $package->isCampaign() && $campaignRightUsed,
             ];
         };
     }

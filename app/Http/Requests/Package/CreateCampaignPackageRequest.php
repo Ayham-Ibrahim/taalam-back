@@ -21,11 +21,14 @@ class CreateCampaignPackageRequest extends FormRequest
     {
         return [
             'teacher_id' => ['required', 'integer', 'exists:teachers,id'],
+            'campaign_id' => ['required', 'integer', 'exists:campaigns,id'],
             'title' => ['required', 'string', 'max:180'],
             'description' => ['nullable', 'string', 'max:5000'],
             'subject_id' => ['nullable', 'integer', 'exists:subjects,id'],
             'sessions_count' => ['required', 'integer', 'min:1', 'max:50'],
             'price' => ['required', 'numeric', 'min:0.01', 'max:99999999'],
+            // السعر قبل التخفيض — يُعرض مشطوباً فقط، ويجب أن يزيد عن سعر العرض
+            'original_price' => ['nullable', 'numeric', 'gt:price', 'max:99999999'],
             'schedules' => ['required', 'array', 'min:1'],
             'schedules.*.day_of_week' => ['required', 'integer', 'between:0,6'],
             'schedules.*.start_time' => ['nullable', 'required_with:schedules.*.end_time', 'date_format:H:i'],
@@ -44,9 +47,11 @@ class CreateCampaignPackageRequest extends FormRequest
     {
         return [
             'teacher_id' => 'المعلم',
+            'campaign_id' => 'الحملة',
             'title' => 'عنوان الباقة',
             'sessions_count' => 'عدد الجلسات',
             'price' => 'السعر',
+            'original_price' => 'السعر قبل التخفيض',
             'schedules' => 'الأوقات المتاحة',
             'schedules.*.start_time' => 'بداية الوقت المتاح',
             'schedules.*.end_time' => 'نهاية الوقت المتاح',

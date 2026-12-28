@@ -36,6 +36,7 @@ class Package extends Model
         'is_flexible',
         'is_trial',
         'audience',
+        'campaign_id',
         'capacity',
         'enrolled_count',
         'sessions_count',
@@ -45,6 +46,7 @@ class Package extends Model
         'teacher_price',
         'platform_margin_percent',
         'student_price',
+        'original_price',
         'platform_revenue',
         'pending_teacher_price',
         'price_change_requested_at',
@@ -76,6 +78,7 @@ class Package extends Model
             'price_change_requested_at' => 'datetime',
             'teacher_deleted_at' => 'datetime',
             'discount_percent' => 'decimal:2',
+            'original_price' => 'decimal:2',
             'grades' => 'array',
             'submitted_at' => 'datetime',
             'approved_at' => 'datetime',
@@ -115,6 +118,12 @@ class Package extends Model
     public function bookings()
     {
         return $this->hasMany(Booking::class);
+    }
+
+    /** حملة باقة الحملة — null حتى يربطها الأدمن (لا تظهر ولا تُحجز قبلها) */
+    public function campaign()
+    {
+        return $this->belongsTo(Campaign::class);
     }
 
     public function coupons()
@@ -159,16 +168,6 @@ class Package extends Model
     public function scopeCampaignAudience(Builder $query): Builder
     {
         return $query->where('packages.audience', self::AUDIENCE_CAMPAIGN);
-    }
-
-    /** العامة للجميع، وباقات الحملة فقط لمن جاء من حملة (يبقى حقه بعد تحويل حسابه) */
-    public function scopeVisibleTo(Builder $query, ?User $user): Builder
-    {
-        if ($user?->isFromCampaign()) {
-            return $query;
-        }
-
-        return $query->publicAudience();
     }
 
     /**
