@@ -6,6 +6,7 @@ use App\Models\AuditLog;
 use App\Models\Booking;
 use App\Models\ClassSession;
 use App\Models\Employee;
+use App\Models\Expense;
 use App\Models\Package;
 use App\Models\Payment;
 use App\Models\SessionAttendee;
@@ -124,6 +125,8 @@ class GrowthReportTest extends TestCase
         $this->withToken(User::factory()->admin()->create()->createToken('t')->plainTextToken)
             ->getJson('/api/reports/growth')
             ->assertOk()
+            ->assertJsonPath('data.kpis.finance.salaries.current', 1900)
+            ->assertJsonPath('data.kpis.finance.salaries.previous', 1838.71)
             ->assertJsonPath('data.kpis.finance.netProfit.current', -1900)
             ->assertJsonPath('data.kpis.finance.netProfit.previous', -1838.71)
             ->assertJsonPath('data.estimatedSalaryMonths.current', ['2026-11'])
@@ -164,6 +167,25 @@ class GrowthReportTest extends TestCase
             ->assertJsonPath('data.kpis.finance.operatingNetProfit.previous', 60)
             ->assertJsonPath('data.trend.11.teacherAbsentHeldValue', 160)
             ->assertJsonPath('data.trend.11.operatingNetProfit', 220);
+    }
+
+    public function test_expenses_are_subtracted_from_net_profit(): void
+    {
+        Carbon::setTestNow('2026-11-20 12:00:00');
+
+        // الحالية حتى نهاية 19 نوفمبر: 300 داخلها، و50 اليوم الجاري خارجها. السابقة (1-19 أكتوبر): 100
+        Expense::create(['spent_on' => '2026-11-10', 'category' => 'marketing', 'amount' => 300]);
+        Expense::create(['spent_on' => '2026-11-20', 'category' => 'tech', 'amount' => 50]);
+        Expense::create(['spent_on' => '2026-10-05', 'category' => 'other', 'amount' => 100]);
+
+        $this->withToken(User::factory()->admin()->create()->createToken('t')->plainTextToken)
+            ->getJson('/api/reports/growth')
+            ->assertOk()
+            ->assertJsonPath('data.kpis.finance.expenses.current', 300)
+            ->assertJsonPath('data.kpis.finance.expenses.previous', 100)
+            ->assertJsonPath('data.kpis.finance.netProfit.current', -300)
+            ->assertJsonPath('data.kpis.finance.operatingNetProfit.current', -300)
+            ->assertJsonPath('data.trend.10.netProfit', -100);
     }
 
     public function test_first_day_of_month_defaults_to_previous_full_month(): void

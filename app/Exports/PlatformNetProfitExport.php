@@ -3,6 +3,7 @@
 namespace App\Exports;
 
 use App\Exports\Sheets\ReportSheet;
+use App\Models\Expense;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 
 /**
@@ -28,6 +29,12 @@ class PlatformNetProfitExport implements WithMultipleSheets
             ['أرباح المنصة من الدعم الأكاديمي', $totals['supportProfit']],
             ['إجمالي أرباح المنصة', $totals['totalProfit']],
             ['رواتب الموظفين', $totals['salaries']],
+            ['مصاريف المنصة', $totals['expenses']],
+            ...array_map(
+                fn (string $category, string $label) => ["— {$label}", $totals['expensesByCategory'][$category] ?? 0],
+                array_keys(Expense::CATEGORIES),
+                Expense::CATEGORIES,
+            ),
             ['صافي أرباح المنصة', $totals['netProfit']],
             ['عدد الحصص المنعقدة', $totals['sessionsCount']],
             ['عدد اشتراكات الدعم الأكاديمي', $totals['supportPurchasesCount']],
@@ -47,6 +54,7 @@ class PlatformNetProfitExport implements WithMultipleSheets
             'أرباح الدعم الأكاديمي',
             'إجمالي الأرباح',
             'رواتب الموظفين',
+            'مصاريف المنصة',
             'صافي الربح',
         ], array_map(fn (array $row) => [
             $row['month'],
@@ -61,6 +69,7 @@ class PlatformNetProfitExport implements WithMultipleSheets
             $row['supportProfit'],
             $row['totalProfit'],
             $row['salaries'],
+            $row['expenses'],
             $row['netProfit'],
         ], $this->report['months']), [
             'الإجمالي', '', '',
@@ -73,6 +82,7 @@ class PlatformNetProfitExport implements WithMultipleSheets
             $totals['supportProfit'],
             $totals['totalProfit'],
             $totals['salaries'],
+            $totals['expenses'],
             $totals['netProfit'],
         ]);
 

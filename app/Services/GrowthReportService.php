@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\Cache;
  *   الفترة (وإلا تُطرح رواتب شهرين كاملين من فترة تعبر حدود شهر). كشوف الرواتب تُولَّد يدوياً، فالأشهر
  *   بعد آخر كشف مولَّد تُقدَّر رواتبها بمجموع الرواتب الأساسية الحالية — وإلا يبدو الشهر الجاري بلا
  *   رواتب فيظهر نمو وهمي. هذه الأشهر تُعاد في estimatedSalaryMonths ليعلَّم الرقم "تقديري".
+ *   مصاريف المنصة تُطرح كما في تقرير الأرباح (بنود مؤرَّخة — لا توزيع بالأيام).
  * - أرباح الحصص مفصولة: منعقدة، وغياب الطلاب (ربح فعلي بعد تعويض المعلم)، ومحتجزة لغياب المعلم
  *   (تبقى للمنصة حتى تُنشأ تعويضية فتنتقل للمعلم). operatingNetProfit = الصافي بلا المحتجزة، كي لا
  *   يظهر غياب المعلمين نمواً في الأرباح. فترة هي جزء من يوم واحد: الأرباح null (لا مقارنة عادلة).
@@ -52,7 +53,7 @@ class GrowthReportService
      */
     private const CLOSED_MONTH_CACHE_SECONDS = 3600;
 
-    private const PROFIT_METRICS = ['heldSessionsProfit', 'studentNoShowProfit', 'supportProfit', 'teacherAbsentHeldValue', 'totalProfit', 'netProfit', 'operatingNetProfit'];
+    private const PROFIT_METRICS = ['heldSessionsProfit', 'studentNoShowProfit', 'supportProfit', 'teacherAbsentHeldValue', 'totalProfit', 'salaries', 'expenses', 'netProfit', 'operatingNetProfit'];
 
     private const ADMIN_CREATED_TEACHER_ACTIONS = ['teacher.invited', 'teacher.account_created'];
 
@@ -73,7 +74,7 @@ class GrowthReportService
         [$prevFrom, $prevTo] = $this->previousPeriod($from, $to);
 
         // النهاية قد تكون "الآن" — مفتاح بالدقيقة العاشرة كي لا يُنشأ مفتاح لكل طلب
-        $key = 'growth-report:v3:'.implode(':', [$from->toDateString(), $to->format('Y-m-d H'), intdiv($to->minute, 10), (int) $includeOperational]);
+        $key = 'growth-report:v6:'.implode(':', [$from->toDateString(), $to->format('Y-m-d H'), intdiv($to->minute, 10), (int) $includeOperational]);
 
         if ($fresh) {
             Cache::forget($key);
@@ -117,7 +118,7 @@ class GrowthReportService
      */
     public function compareMonths(string $first, string $second, bool $includeOperational): array
     {
-        $key = 'growth-months:v3:'.implode(':', [$first, $second, now()->format('Y-m-d H'), intdiv(now()->minute, 10), (int) $includeOperational]);
+        $key = 'growth-months:v6:'.implode(':', [$first, $second, now()->format('Y-m-d H'), intdiv(now()->minute, 10), (int) $includeOperational]);
 
         return Cache::remember($key, self::CACHE_SECONDS, function () use ($first, $second, $includeOperational) {
             $months = [];
@@ -242,6 +243,7 @@ class GrowthReportService
         $studentNoShow = 0.0;
         $support = 0.0;
         $salaries = 0.0;
+        $expenses = 0.0;
         $estimated = [];
 
         foreach ($this->netProfit->getReport($from, $to)['months'] as $month) {
@@ -258,10 +260,11 @@ class GrowthReportService
             $teacherAbsent += $month['teacherAbsentProfit'];
             $studentNoShow += $month['studentNoShowProfit'];
             $support += $month['supportProfit'];
+            $expenses += $month['expenses'];
             $salaries += $monthSalaries * $coveredDays / $monthStart->daysInMonth;
         }
 
-        $net = $total - $salaries;
+        $net = $total - $salaries - $expenses;
 
         return [
             'heldSessionsProfit' => round($total - $teacherAbsent - $studentNoShow - $support, 2),
@@ -269,6 +272,8 @@ class GrowthReportService
             'supportProfit' => round($support, 2),
             'teacherAbsentHeldValue' => round($teacherAbsent, 2),
             'totalProfit' => round($total, 2),
+            'salaries' => round($salaries, 2),
+            'expenses' => round($expenses, 2),
             'netProfit' => round($net, 2),
             'operatingNetProfit' => round($net - $teacherAbsent, 2),
             'estimatedMonths' => $estimated,
@@ -466,7 +471,7 @@ class GrowthReportService
 
     private function trendMonthKey(string $month, bool $includeOperational): string
     {
-        return "growth-trend:v3:{$month}:".(int) $includeOperational;
+        return "growth-trend:v6:{$month}:".(int) $includeOperational;
     }
 
     private function compare(int|float|null $current, int|float|null $previous): array
