@@ -207,6 +207,19 @@ class BookingExtensionTest extends TestCase
         $this->assertRejected(fn () => app(BookingService::class)->requestExtension($parent, $this->student, $this->slots(6, 1)));
     }
 
+    public function test_extension_sessions_do_not_push_the_extension_window(): void
+    {
+        DB::table('settings')->updateOrInsert(['key' => 'booking_extension_window_days'], ['value' => '10', 'type' => 'integer', 'group' => 'booking']);
+        Cache::flush();
+        $parent = $this->paidBooking();
+        $extension = app(BookingService::class)->requestExtension($parent, $this->student, $this->slots(4, 2));
+        app(BookingService::class)->confirmBooking($extension);
+
+        // آخر جلسة في الأصلي (الأسبوع 3) — لا جلسات التمديد (الأسبوع 5)
+        $lastEnd = $this->firstDay->copy()->addWeeks(3)->setTime(11, 0);
+        $this->assertTrue(app(BookingService::class)->extensionDeadline($parent)->eq($lastEnd->copy()->addDays(10)));
+    }
+
     public function test_ending_soon_counts_sessions_across_the_whole_subscription(): void
     {
         User::factory()->create(['role' => 'admin', 'is_active' => true]);

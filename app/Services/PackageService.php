@@ -782,12 +782,8 @@ class PackageService
             ]);
         }
 
-        if ($package->hasLiveOrImminentSessions()) {
-            throw ValidationException::withMessages([
-                'session' => ['لا يمكن تعطيل الباقة لوجود جلسات نشطة أو ستبدأ خلال ٢٤ ساعة — يجب انتظار انتهائها أو إلغاؤها أولاً.'],
-            ]);
-        }
-
+        // بلا شرط على الجلسات الجارية أو الوشيكة (كالحذف في delete()): التعطيل يمنع الحجوزات
+        // الجديدة فقط، والجلسات القائمة تُعقد كالمعتاد
         $package->update(['status' => 'disabled']);
 
         $this->audit('package.disabled', $package);

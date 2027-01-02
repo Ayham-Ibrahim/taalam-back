@@ -30,6 +30,8 @@ class GrowthReportExport implements WithMultipleSheets
         'supportProfit' => 'أرباح الدعم الأكاديمي',
         'teacherAbsentHeldValue' => 'قيمة محتجزة لغياب المعلمين',
         'totalProfit' => 'إجمالي أرباح المنصة',
+        'salaries' => 'رواتب الموظفين',
+        'expenses' => 'مصاريف المنصة',
         'netProfit' => 'صافي أرباح المنصة',
         'operatingNetProfit' => 'صافي الربح بدون المحتجز',
         'newStudents' => 'الطلاب الجدد',
@@ -51,7 +53,7 @@ class GrowthReportExport implements WithMultipleSheets
         'trialConversionRate' => 'تحويل التجربة إلى دفع (%)',
     ];
 
-    private const SALARY_METRICS = ['netProfit', 'operatingNetProfit'];
+    private const SALARY_METRICS = ['salaries', 'netProfit', 'operatingNetProfit'];
 
     private const PERCENT_METRICS = ['trialConversionRate'];
 

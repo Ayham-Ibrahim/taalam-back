@@ -30,6 +30,7 @@ use App\Http\Controllers\Coupon\SupportPackageCouponController;
 use App\Http\Controllers\Course\CourseController;
 use App\Http\Controllers\Employee\EmployeeController;
 use App\Http\Controllers\Employee\EmployeePayrollController;
+use App\Http\Controllers\Expense\ExpenseController;
 use App\Http\Controllers\FavoriteController;
 use App\Http\Controllers\FeaturedReviewController;
 use App\Http\Controllers\LegalPageController;
@@ -512,7 +513,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('reports/teacher-sessions', [TeacherSessionsReportController::class, 'index']);
     Route::get('reports/academic-support/export', [AcademicSupportFinanceReportController::class, 'export']);
     Route::get('reports/academic-support', [AcademicSupportFinanceReportController::class, 'index']);
-    // صافي أرباح المنصة: أرباح الحصص + أرباح الدعم الأكاديمي − رواتب الموظفين
+    // صافي أرباح المنصة: أرباح الحصص + أرباح الدعم الأكاديمي − رواتب الموظفين − مصاريف المنصة
+    Route::get('expenses', [ExpenseController::class, 'index']);
+    Route::post('expenses', [ExpenseController::class, 'store']);
+    Route::put('expenses/{expense}', [ExpenseController::class, 'update']);
+    Route::delete('expenses/{expense}', [ExpenseController::class, 'destroy']);
     Route::get('reports/platform-profit/export', [PlatformNetProfitReportController::class, 'export']);
     Route::get('reports/platform-profit', [PlatformNetProfitReportController::class, 'index']);
     // نمو المنصة: مؤشرات الفترة مقابل السابقة المماثلة + اتجاه 12 شهراً

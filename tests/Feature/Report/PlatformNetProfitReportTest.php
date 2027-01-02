@@ -7,6 +7,7 @@ use App\Models\AcademicSupporter;
 use App\Models\Booking;
 use App\Models\ClassSession;
 use App\Models\Employee;
+use App\Models\Expense;
 use App\Models\Package;
 use App\Models\SessionAttendee;
 use App\Models\Student;
@@ -22,7 +23,7 @@ use Maatwebsite\Excel\Facades\Excel;
 use Tests\TestCase;
 
 /**
- * صافي أرباح المنصة = أرباح حصص المعلمين + أرباح الدعم الأكاديمي − رواتب الموظفين، بنفس أرقام
+ * صافي أرباح المنصة = أرباح حصص المعلمين + أرباح الدعم الأكاديمي − رواتب الموظفين − مصاريف المنصة، بنفس أرقام
  * كل تقرير، مع تفصيل شهري.
  */
 class PlatformNetProfitReportTest extends TestCase
@@ -55,6 +56,11 @@ class PlatformNetProfitReportTest extends TestCase
         $payroll->generateMonth('2026-10');
         $payroll->generateMonth('2026-11');
 
+        // مصاريف: 500 في تشرين الأول (400 إعلانات + 100 سيرفرات)، و200 في أيلول خارج الفترة لا تُحتسب
+        Expense::create(['spent_on' => '2026-10-15', 'category' => 'marketing', 'amount' => 400]);
+        Expense::create(['spent_on' => '2026-10-20', 'category' => 'tech', 'amount' => 100]);
+        Expense::create(['spent_on' => '2026-09-30', 'category' => 'marketing', 'amount' => 200]);
+
         $response = $this->withToken(User::factory()->admin()->create()->createToken('t')->plainTextToken)
             ->getJson('/api/reports/platform-profit?from=2026-10-01&to=2026-11-30')
             ->assertOk();
@@ -64,9 +70,14 @@ class PlatformNetProfitReportTest extends TestCase
             ->assertJsonPath('data.totals.supportProfit', 1400)
             ->assertJsonPath('data.totals.totalProfit', 1580)
             ->assertJsonPath('data.totals.salaries', 6000)
-            ->assertJsonPath('data.totals.netProfit', -4420)
+            ->assertJsonPath('data.totals.expenses', 500)
+            ->assertJsonPath('data.totals.expensesByCategory.marketing', 400)
+            ->assertJsonPath('data.totals.expensesByCategory.tech', 100)
+            ->assertJsonPath('data.totals.expensesByCategory.other', 0)
+            ->assertJsonPath('data.totals.netProfit', -4920)
             ->assertJsonPath('data.months.0.month', '2026-10')
-            ->assertJsonPath('data.months.0.netProfit', -2540)
+            ->assertJsonPath('data.months.0.expenses', 500)
+            ->assertJsonPath('data.months.0.netProfit', -3040)
             ->assertJsonPath('data.months.1.month', '2026-11')
             ->assertJsonPath('data.months.1.totalProfit', 1120);
     }
