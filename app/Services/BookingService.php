@@ -373,8 +373,8 @@ class BookingService
     }
 
     /**
-     * آخر لحظة يُقبل فيها تمديد الاشتراك: نهاية آخر جلسة غير ملغاة في السلسلة (الأصلي وتمديداته
-     * المدفوعة) + booking_extension_window_days. null = بلا جلسات بعد (لا مهلة تُحسب).
+     * آخر لحظة يُقبل فيها تمديد الاشتراك: نهاية آخر جلسة غير ملغاة في الاشتراك الأصلي وحده
+     * (جلسات التمديدات لا تُحسب) + booking_extension_window_days. null = بلا جلسات بعد (لا مهلة تُحسب).
      */
     public function extensionDeadline(Booking $booking): ?Carbon
     {
@@ -382,9 +382,7 @@ class BookingService
 
         $lastEnd = ClassSession::query()
             ->where('status', '!=', 'cancelled')
-            ->whereHas('attendees', fn ($a) => $a->whereHas('booking', fn ($b) => $b
-                ->whereIn('status', self::EXTENDABLE_STATUSES)
-                ->where(fn ($chain) => $chain->whereKey($rootId)->orWhere('parent_booking_id', $rootId))))
+            ->whereHas('attendees', fn ($a) => $a->where('booking_id', $rootId))
             ->selectRaw('MAX(DATE_ADD(scheduled_at, INTERVAL duration_min MINUTE)) as last_end')
             ->value('last_end');
 

@@ -5,7 +5,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * مهلة تمديد الاشتراك الفردي: يُقبل طلب جلسات إضافية ما دام الاشتراك قائماً أو خلال هذه
- * الأيام من نهاية آخر جلسة فيه (الأصلي وتمديداته) — راجع BookingService::extensionDeadline.
+ * الأيام من نهاية آخر جلسة في الاشتراك الأصلي (جلسات التمديدات لا تُحسب) — راجع BookingService::extensionDeadline.
  */
 return new class extends Migration
 {
