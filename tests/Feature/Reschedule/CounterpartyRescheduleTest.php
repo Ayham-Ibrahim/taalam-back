@@ -419,6 +419,57 @@ class CounterpartyRescheduleTest extends TestCase
         $this->assertSame('pending', $request->fresh()->status);
     }
 
+    public function test_accepting_a_proposal_closes_other_pending_requests_for_the_same_time(): void
+    {
+        [, $otherStudentUser, $otherSession] = $this->createIndividualSession(now()->addDays(5), $this->session->teacher);
+        $proposedAt = now()->addDays(4)->startOfMinute();
+
+        $this->propose($this->studentUser, $proposedAt)->assertStatus(201);
+        $this->propose($otherStudentUser, $proposedAt->copy()->addMinutes(30), $otherSession)->assertStatus(201);
+        [$accepted, $blocked] = RescheduleRequest::orderBy('id')->get();
+
+        $this->as($this->token($this->teacherUser))
+            ->postJson("/api/reschedule-requests/{$accepted->id}/accept")
+            ->assertOk();
+
+        $this->assertSame('approved', $accepted->fresh()->status);
+        $this->assertSame('rejected', $blocked->fresh()->status);
+        $this->assertNotNull($blocked->fresh()->rejection_reason);
+        Notification::assertSentTo($otherStudentUser, RescheduleRequestReviewed::class, fn ($n) => $n->toArray($otherStudentUser)['status'] === 'rejected');
+    }
+
+    public function test_a_pending_request_for_a_free_time_stays_open_after_another_is_accepted(): void
+    {
+        [, $otherStudentUser, $otherSession] = $this->createIndividualSession(now()->addDays(5), $this->session->teacher);
+        $proposedAt = now()->addDays(4)->startOfMinute();
+
+        $this->propose($this->studentUser, $proposedAt)->assertStatus(201);
+        $this->propose($otherStudentUser, $proposedAt->copy()->addHour(), $otherSession)->assertStatus(201);
+        [$accepted, $other] = RescheduleRequest::orderBy('id')->get();
+
+        $this->as($this->token($this->teacherUser))
+            ->postJson("/api/reschedule-requests/{$accepted->id}/accept")
+            ->assertOk();
+
+        $this->assertSame('pending', $other->fresh()->status);
+    }
+
+    public function test_admin_moving_another_session_onto_the_proposed_time_closes_the_request(): void
+    {
+        [, , $otherSession] = $this->createIndividualSession(now()->addDays(5), $this->session->teacher);
+        $proposedAt = now()->addDays(4)->startOfMinute();
+
+        $this->propose($this->studentUser, $proposedAt)->assertStatus(201);
+        $request = RescheduleRequest::firstOrFail();
+
+        $this->as($this->token(User::factory()->admin()->create()))
+            ->patchJson("/api/class-sessions/{$otherSession->id}/schedule", ['scheduled_at' => $proposedAt->toIso8601String()])
+            ->assertOk();
+
+        $this->assertSame('rejected', $request->fresh()->status);
+        Notification::assertSentTo($this->studentUser, RescheduleRequestReviewed::class, fn ($n) => $n->toArray($this->studentUser)['status'] === 'rejected');
+    }
+
     private function propose(User $user, Carbon $proposedAt, ?ClassSession $session = null)
     {
         $session ??= $this->session;

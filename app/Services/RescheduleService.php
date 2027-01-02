@@ -350,7 +350,8 @@ class RescheduleService
                 }
 
                 // تُنشئ التعويضية وتُبلّغ الطرفين (MakeupSessionScheduled) — بفحص التعارض والأهلية من جديد
-                $this->sessions->scheduleMakeupByAgreement($session, $user, $newTime, $locked->id);
+                $makeup = $this->sessions->scheduleMakeupByAgreement($session, $user, $newTime, $locked->id);
+                $this->closeRequestsBlockedBy($makeup, $newTime, $user->id, $locked->id);
             } elseif ($session->status !== 'scheduled' || $this->sessionEnded($session) || $newTime->lte(now())) {
                 throw ValidationException::withMessages([
                     'status' => ['لم يعد ممكناً تطبيق هذا الموعد — الجلسة انتهت أو الموعد المقترح مضى'],
@@ -358,6 +359,7 @@ class RescheduleService
             } else {
                 $this->assertNewTimeHasNoConflict($session, $newTime);
                 $deletedJoinLogs = $this->moveSession($session, $newTime);
+                $this->closeRequestsBlockedBy($session, $newTime, $user->id, $locked->id);
             }
 
             $locked->update([
@@ -548,6 +550,69 @@ class RescheduleService
             ->filter()
             ->unique('id')
             ->each(fn (User $party) => $this->notifications->send($party, $notification, $event));
+    }
+
+    /**
+     * جلسة شغلت للتو موعداً جديداً (نقل أو تعويضية) — أي طلب معلّق آخر يقترح موعداً صار
+     * يتعارض معها لم يعد قابلاً للتطبيق إطلاقاً: موافقة الطرف الآخر عليه تفشل بخطأ تعارض
+     * ويبقى معلّقاً أمامه بلا مخرج. يُغلق مرفوضاً ويُبلَّغ طرفاه بعد حفظ النقل. نفس فحص
+     * ScheduleConflictService الذي ستمر به الموافقة، فلا يُغلق طلب كانت موافقته ستنجح.
+     */
+    private function closeRequestsBlockedBy(ClassSession $session, Carbon $newTime, ?int $reviewerId, ?int $exceptRequestId = null): void
+    {
+        $newEnd = $newTime->copy()->addMinutes($session->duration_min);
+
+        $session->loadMissing('attendees');
+        $studentIds = $session->attendees->pluck('student_id')->filter()->unique()->all();
+
+        $candidates = RescheduleRequest::query()
+            ->where('status', 'pending')
+            ->where('class_session_id', '!=', $session->id)
+            ->when($exceptRequestId, fn ($q) => $q->whereKeyNot($exceptRequestId))
+            // أطول جلسة لا تتجاوز يوماً — ما بدأ قبل ذلك لا يصل للموعد الجديد
+            ->whereBetween('proposed_scheduled_at', [$newTime->copy()->subDay(), $newEnd])
+            ->whereHas('session', fn ($q) => $q->where(fn ($q2) => $q2->where('teacher_id', $session->teacher_id)
+                ->orWhereHas('attendees', fn ($a) => $a->whereIn('student_id', $studentIds))))
+            ->with('session.booking.student')
+            ->lockForUpdate()
+            ->get();
+
+        $reason = 'الموعد المقترح لم يعد متاحاً — شُغل بجلسة أخرى لنفس المعلم أو الطالب';
+
+        foreach ($candidates as $candidate) {
+            $candidateSession = $candidate->session;
+
+            try {
+                $this->conflicts->assertNoConflict(
+                    $candidateSession->booking?->student,
+                    $candidateSession->teacher_id,
+                    [$candidate->proposed_scheduled_at],
+                    $candidateSession->duration_min,
+                    [$candidateSession->id],
+                );
+
+                continue;
+            } catch (ValidationException) {
+                // متعارض فعلاً — يُغلق أدناه
+            }
+
+            $candidate->update([
+                'status' => 'rejected',
+                'rejection_reason' => $reason,
+                'reviewed_by' => $reviewerId,
+                'reviewed_at' => now(),
+            ]);
+
+            $this->audit('reschedule.closed_by_conflict', $candidate, [], [
+                'blocking_session_id' => $session->id,
+            ], $reason, $reviewerId);
+
+            DB::afterCommit(fn () => $this->notifyBothParties(
+                $candidate,
+                new RescheduleRequestReviewed('rejected', reason: $reason, kind: $candidate->type),
+                'reschedule.rejected',
+            ));
+        }
     }
 
     /**
@@ -755,7 +820,8 @@ class RescheduleService
 
         if ($rescheduleRequest->isMakeup()) {
             // تُنشئ التعويضية بالموعد المعتمد وتُبلّغ الطرفين (MakeupSessionScheduled) بشروط الأدمن
-            $this->sessions->scheduleMakeupByAdmin($session, $admin, $newTime, $notes, $rescheduleRequest->id);
+            $makeup = $this->sessions->scheduleMakeupByAdmin($session, $admin, $newTime, $notes, $rescheduleRequest->id);
+            $this->closeRequestsBlockedBy($makeup, $newTime, $admin->id, $rescheduleRequest->id);
         } else {
             // جلسة انتهت لا يُنقل موعدها — وإلا تعود scheduled فيضيع حضورها ومستحقاتها. أثناء
             // الجلسة متاح (تأجيل باتفاق الطرفين) ويُحذف دخولهما للموعد القديم (moveSession)
@@ -776,6 +842,7 @@ class RescheduleService
             $this->assertNewTimeHasNoConflict($session, $newTime);
 
             $this->moveSession($session, $newTime);
+            $this->closeRequestsBlockedBy($session, $newTime, $admin->id, $rescheduleRequest->id);
         }
 
         $rescheduleRequest->update([
@@ -873,6 +940,9 @@ class RescheduleService
                     'reviewed_by' => $admin->id,
                     'reviewed_at' => now(),
                 ]);
+
+            // والطلبات المعلّقة على جلسات أخرى التي يقترح أصحابها نفس هذا الموعد الجديد
+            $this->closeRequestsBlockedBy($session, $newTime, $admin->id);
 
             $this->audit('session.rescheduled_by_admin', $session, [
                 'scheduled_at' => $previousTime->toDateTimeString(),
