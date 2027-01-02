@@ -221,6 +221,11 @@ class Teacher extends Model
         return $this->hasMany(Course::class);
     }
 
+    public function classSessions()
+    {
+        return $this->hasMany(ClassSession::class);
+    }
+
     public function availabilitySlots()
     {
         return $this->hasMany(AvailabilitySlot::class);

@@ -11,10 +11,12 @@ use App\Models\Enrollment;
 use App\Models\Payment;
 use App\Models\SessionAttendee;
 use App\Models\Student;
+use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * نمو المنصة: مؤشرات فترة مقابل الفترة السابقة المماثلة لها + اتجاه آخر 12 شهراً.
@@ -102,6 +104,7 @@ class GrowthReportService
                     'compareTo' => $prevTo->toDateString(),
                 ],
                 'kpis' => $kpis,
+                'breakdowns' => $includeOperational ? $this->breakdowns($from, $to) : null,
                 'estimatedSalaryMonths' => ['current' => $currentEstimated, 'previous' => $previousEstimated],
                 'generatedAt' => now()->toIso8601String(),
             ];
@@ -354,6 +357,303 @@ class GrowthReportService
             'newlyVerified' => Teacher::withTrashed()->whereBetween('verified_at', [$from, $to])->count(),
             'activeTeachers' => $this->completedIn(ClassSession::query(), $from, $to)->distinct()->count('teacher_id'),
         ];
+    }
+
+    /**
+     * تفصيل المعلمين/الطلاب الجدد حسب المنهج والمادة والصف — معلومات وصفية، لا تُقارَن بالفترة
+     * السابقة (راجع compare()). مادة الطالب لا تُحدَّد عند التسجيل (ملفه فيه منهج/صف فقط)، فتُشتق من
+     * أول حجز باقة أو اشتراك دورة له (أيهما أسبق)؛ بلا أي حجز/اشتراك بعد لا يدخل توزيع المواد إطلاقاً.
+     */
+    private function breakdowns(Carbon $from, Carbon $to): array
+    {
+        return [
+            'teachers' => [
+                'curricula' => $this->teacherPivotBreakdown('teacher_curriculum', 'curriculum_id', 'curricula', $from, $to),
+                'subjects' => $this->teacherPivotBreakdown('teacher_subject', 'subject_id', 'subjects', $from, $to),
+                'grades' => $this->teacherGradesBreakdown($from, $to),
+                'sessionActivity' => $this->teacherSessionActivity($from, $to),
+            ],
+            'students' => [
+                'curricula' => $this->studentCurriculaBreakdown($from, $to),
+                'subjects' => $this->studentSubjectsBreakdown($from, $to),
+                'grades' => $this->studentGradesBreakdown($from, $to),
+            ],
+        ];
+    }
+
+    /**
+     * كل المعلمين (مش بس الجدد بالفترة) يلي عندن/ما عندن حصة مجدوَلة ضمن الفترة —
+     * نفس منطق فلتر has_sessions+sessions_from/to بصفحة "إدارة المعلمين" بالضبط (بلا قيد على
+     * حالة الحصة)، كي يطابق عدد النتائج تماماً لما يُضغط على أي رقم هون وينتقل لتلك الصفحة.
+     * @return list<array{key: string, count: int}>
+     */
+    private function teacherSessionActivity(Carbon $from, Carbon $to): array
+    {
+        $hasSessionInRange = fn ($q) => $q->whereBetween('scheduled_at', [$from, $to]);
+
+        return [
+            ['key' => 'with_sessions', 'count' => Teacher::query()->whereHas('classSessions', $hasSessionInRange)->count()],
+            ['key' => 'without_sessions', 'count' => Teacher::query()->whereDoesntHave('classSessions', $hasSessionInRange)->count()],
+        ];
+    }
+
+    /** كل teacher_id له حصة مجدوَلة ضمن الفترة، بغض النظر عن حالة المعلم (محذوف أم لا) — نفس
+     * أساس العدّ يلي تبنيه توزيعات المعلمين الجدد (withTrashed)، كي لديهم+ليس لديهم يساوي العدد الكلي دائماً تماماً */
+    private function teacherIdsWithSessionsInRange(Carbon $from, Carbon $to): \Illuminate\Support\Collection
+    {
+        return DB::table('class_sessions')->whereBetween('scheduled_at', [$from, $to])->distinct()->pluck('teacher_id');
+    }
+
+    /** @return list<array{id: int, name: string, count: int, withSessions: int, withoutSessions: int}> */
+    private function teacherPivotBreakdown(string $pivotTable, string $pivotColumn, string $table, Carbon $from, Carbon $to): array
+    {
+        $teacherIdsWithSessions = $this->teacherIdsWithSessionsInRange($from, $to);
+
+        return DB::table($pivotTable)
+            ->join('teachers', 'teachers.id', '=', "{$pivotTable}.teacher_id")
+            ->join($table, "{$table}.id", '=', "{$pivotTable}.{$pivotColumn}")
+            ->whereBetween('teachers.created_at', [$from, $to])
+            ->select("{$table}.id as id", "{$table}.name_ar as name", "{$pivotTable}.teacher_id as teacher_id")
+            ->get()
+            ->groupBy('id')
+            ->map(function ($rows) use ($teacherIdsWithSessions) {
+                $count = $rows->count();
+                $withSessions = $rows->pluck('teacher_id')->intersect($teacherIdsWithSessions)->count();
+
+                return [
+                    'id' => (int) $rows->first()->id,
+                    'name' => $rows->first()->name,
+                    'count' => $count,
+                    'withSessions' => $withSessions,
+                    'withoutSessions' => $count - $withSessions,
+                ];
+            })
+            ->sortByDesc('count')
+            ->values()
+            ->all();
+    }
+
+    /** @return list<array{grade: int, count: int, withSessions: int, withoutSessions: int}> — المعلم يُحتسب بكل صف يدرّسه (grades مصفوفة) */
+    private function teacherGradesBreakdown(Carbon $from, Carbon $to): array
+    {
+        $teacherIdsWithSessions = $this->teacherIdsWithSessionsInRange($from, $to);
+        $counts = [];
+
+        Teacher::withTrashed()->whereBetween('created_at', [$from, $to])
+            ->whereNotNull('grades')
+            ->get(['id', 'grades'])
+            ->each(function ($teacher) use (&$counts, $teacherIdsWithSessions) {
+                $hasSession = $teacherIdsWithSessions->contains($teacher->id);
+                foreach ((array) $teacher->grades as $grade) {
+                    $grade = (int) $grade;
+                    $counts[$grade] ??= ['count' => 0, 'withSessions' => 0];
+                    $counts[$grade]['count']++;
+                    if ($hasSession) {
+                        $counts[$grade]['withSessions']++;
+                    }
+                }
+            });
+
+        ksort($counts);
+
+        return collect($counts)
+            ->map(fn ($c, $grade) => [
+                'grade' => $grade,
+                'count' => $c['count'],
+                'withSessions' => $c['withSessions'],
+                'withoutSessions' => $c['count'] - $c['withSessions'],
+            ])
+            ->values()
+            ->all();
+    }
+
+    /** كل student_id له حضور بحصة مجدوَلة ضمن الفترة — نظير teacherIdsWithSessionsInRange للطلاب */
+    private function studentIdsWithSessionsInRange(Carbon $from, Carbon $to): \Illuminate\Support\Collection
+    {
+        return DB::table('session_attendees')
+            ->join('class_sessions', 'class_sessions.id', '=', 'session_attendees.class_session_id')
+            ->whereBetween('class_sessions.scheduled_at', [$from, $to])
+            ->distinct()
+            ->pluck('session_attendees.student_id');
+    }
+
+    /** @return list<array{id: int|null, name: string, count: int, withSessions: int, withoutSessions: int}> — id=null: طالب لم يحدّد منهجاً بعد */
+    private function studentCurriculaBreakdown(Carbon $from, Carbon $to): array
+    {
+        $studentIdsWithSessions = $this->studentIdsWithSessionsInRange($from, $to);
+
+        return $this->newStudentsQuery($from, $to)
+            ->leftJoin('curricula', 'curricula.id', '=', 'students.curriculum_id')
+            ->selectRaw("students.id as student_id, students.curriculum_id as id, COALESCE(curricula.name_ar, 'غير محدَّد') as name")
+            ->get()
+            ->groupBy('id')
+            ->map(function ($rows) use ($studentIdsWithSessions) {
+                $count = $rows->count();
+                $withSessions = $rows->pluck('student_id')->intersect($studentIdsWithSessions)->count();
+
+                return [
+                    'id' => $rows->first()->id !== null ? (int) $rows->first()->id : null,
+                    'name' => $rows->first()->name,
+                    'count' => $count,
+                    'withSessions' => $withSessions,
+                    'withoutSessions' => $count - $withSessions,
+                ];
+            })
+            ->sortByDesc('count')
+            ->values()
+            ->all();
+    }
+
+    /** @return list<array{grade: int|null, count: int, withSessions: int, withoutSessions: int}> — grade=null: طالب لم يحدّد صفاً بعد */
+    private function studentGradesBreakdown(Carbon $from, Carbon $to): array
+    {
+        $studentIdsWithSessions = $this->studentIdsWithSessionsInRange($from, $to);
+
+        return $this->newStudentsQuery($from, $to)
+            ->selectRaw('students.id as student_id, students.grade as grade')
+            ->get()
+            ->groupBy('grade')
+            ->map(function ($rows) use ($studentIdsWithSessions) {
+                $count = $rows->count();
+                $withSessions = $rows->pluck('student_id')->intersect($studentIdsWithSessions)->count();
+
+                return [
+                    'grade' => $rows->first()->grade !== null ? (int) $rows->first()->grade : null,
+                    'count' => $count,
+                    'withSessions' => $withSessions,
+                    'withoutSessions' => $count - $withSessions,
+                ];
+            })
+            ->sort(fn ($a, $b) => $a['grade'] === null ? ($b['grade'] === null ? 0 : 1) : ($b['grade'] === null ? -1 : $a['grade'] <=> $b['grade']))
+            ->values()
+            ->all();
+    }
+
+    /** @return list<array{id: int, name: string, count: int}> مبنية على أول حجز/اشتراك فعلي لكل طالب جديد */
+    private function studentSubjectsBreakdown(Carbon $from, Carbon $to): array
+    {
+        $studentIds = $this->newStudentsQuery($from, $to)->pluck('students.id');
+        $firstSubjectByStudent = $this->firstSubjectByStudent($studentIds);
+
+        if ($firstSubjectByStudent === []) {
+            return [];
+        }
+
+        $studentIdsWithSessions = $this->studentIdsWithSessionsInRange($from, $to);
+        $subjectNames = Subject::whereIn('id', array_unique($firstSubjectByStudent))->pluck('name_ar', 'id');
+
+        $grouped = [];
+        foreach ($firstSubjectByStudent as $studentId => $subjectId) {
+            $grouped[$subjectId] ??= ['count' => 0, 'withSessions' => 0];
+            $grouped[$subjectId]['count']++;
+            if ($studentIdsWithSessions->contains($studentId)) {
+                $grouped[$subjectId]['withSessions']++;
+            }
+        }
+        uasort($grouped, fn ($a, $b) => $b['count'] <=> $a['count']);
+
+        return collect($grouped)
+            ->map(fn ($c, $id) => [
+                'id' => $id,
+                'name' => $subjectNames[$id] ?? '',
+                'count' => $c['count'],
+                'withSessions' => $c['withSessions'],
+                'withoutSessions' => $c['count'] - $c['withSessions'],
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * أول مادة فعلية لكل طالب من مجموعة مُعطاة (أسبق حجز باقة أو اشتراك دورة له، أيهما أسبق) — نفس
+     * منطق studentSubjectsBreakdown بالضبط، مستخرَج هون كي يُعاد استخدامه بفلتر students() للدرج.
+     *
+     * @return array<int, int> [student_id => subject_id] — طالب بلا أي حجز/اشتراك بمادة لا يظهر بالمصفوفة إطلاقاً
+     */
+    private function firstSubjectByStudent(\Illuminate\Support\Collection $studentIds): array
+    {
+        if ($studentIds->isEmpty()) {
+            return [];
+        }
+
+        $bookingRows = DB::table('bookings')
+            ->join('packages', 'packages.id', '=', 'bookings.package_id')
+            ->whereIn('bookings.student_id', $studentIds)
+            ->where('bookings.status', '!=', 'cancelled')
+            ->select('bookings.student_id as student_id', 'packages.subject_id as subject_id', 'bookings.created_at as created_at');
+
+        $rows = DB::table('enrollments')
+            ->join('courses', 'courses.id', '=', 'enrollments.course_id')
+            ->whereIn('enrollments.student_id', $studentIds)
+            ->where('enrollments.status', '!=', 'cancelled')
+            ->select('enrollments.student_id as student_id', 'courses.subject_id as subject_id', 'enrollments.created_at as created_at')
+            ->unionAll($bookingRows)
+            ->orderBy('created_at')
+            ->get();
+
+        $firstSubjectByStudent = [];
+        foreach ($rows as $row) {
+            if ($row->subject_id !== null && ! isset($firstSubjectByStudent[$row->student_id])) {
+                $firstSubjectByStudent[$row->student_id] = (int) $row->subject_id;
+            }
+        }
+
+        return $firstSubjectByStudent;
+    }
+
+    /**
+     * لائحة الطلاب المطابقين لعنصر توزيع معيّن (منهج/مادة/صف/نشاط جلسات) — تغذّي درج "نمو المنصة"
+     * الجانبي فقط، بنفس منطق breakdowns() بالضبط كي يطابق العدد المعروض هناك تماماً.
+     * curriculum_id/grade يقبلان القيمة الحرفية "none" (طالب بلا منهج/صف محدَّد، مطابقاً لعنصر "غير محدَّد").
+     */
+    public function students(array $filters, int $perPage = 10): \Illuminate\Pagination\LengthAwarePaginator
+    {
+        $from = ! empty($filters['joined_from']) ? Carbon::parse($filters['joined_from'])->startOfDay() : Carbon::createFromTimestamp(0);
+        $to = ! empty($filters['joined_to']) ? Carbon::parse($filters['joined_to'])->endOfDay() : now();
+
+        $query = $this->newStudentsQuery($from, $to)
+            ->select('students.*')
+            ->with(['user:id,name,email,phone', 'curriculum:id,name_ar'])
+            ->when(array_key_exists('curriculum_id', $filters) && $filters['curriculum_id'] !== null, fn ($q) => $filters['curriculum_id'] === 'none'
+                ? $q->whereNull('students.curriculum_id')
+                : $q->where('students.curriculum_id', (int) $filters['curriculum_id']))
+            ->when(array_key_exists('grade', $filters) && $filters['grade'] !== null, fn ($q) => $filters['grade'] === 'none'
+                ? $q->whereNull('students.grade')
+                : $q->where('students.grade', (int) $filters['grade']))
+            ->when(($filters['has_sessions'] ?? null) === 'yes', fn ($q) => $q->whereHas(
+                'sessionAttendees.session',
+                fn ($s) => $this->scopeSessionsByDate($s, $filters),
+            ))
+            ->when(($filters['has_sessions'] ?? null) === 'no', fn ($q) => $q->whereDoesntHave(
+                'sessionAttendees.session',
+                fn ($s) => $this->scopeSessionsByDate($s, $filters),
+            ));
+
+        if (($filters['subject_id'] ?? null) !== null) {
+            $candidateIds = (clone $query)->pluck('students.id');
+            $firstSubjectByStudent = $this->firstSubjectByStudent($candidateIds);
+            $matchingIds = collect($firstSubjectByStudent)
+                ->filter(fn ($subjectId) => $subjectId === (int) $filters['subject_id'])
+                ->keys();
+            $query->whereIn('students.id', $matchingIds);
+        }
+
+        return $query->orderByDesc('students.id')->paginate($perPage)->through(fn (Student $s) => [
+            'id' => $s->id,
+            'name' => $s->user?->name,
+            'email' => $s->user?->email,
+            'phone' => $s->user?->phone,
+            'curriculum' => $s->curriculum?->name_ar,
+            'grade' => $s->grade,
+            'registeredAt' => $s->created_at?->toDateString(),
+        ]);
+    }
+
+    private function scopeSessionsByDate($query, array $filters)
+    {
+        return $query
+            ->when(! empty($filters['sessions_from']), fn ($q) => $q->whereDate('scheduled_at', '>=', $filters['sessions_from']))
+            ->when(! empty($filters['sessions_to']), fn ($q) => $q->whereDate('scheduled_at', '<=', $filters['sessions_to']));
     }
 
     private function activityMetrics(Carbon $from, Carbon $to): array

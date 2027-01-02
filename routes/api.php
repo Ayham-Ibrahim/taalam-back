@@ -519,6 +519,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('reports/growth/months/export', [GrowthReportController::class, 'exportMonths']);
     Route::get('reports/growth/months', [GrowthReportController::class, 'compareMonths']);
     Route::get('reports/growth/export', [GrowthReportController::class, 'export']);
+    Route::get('reports/growth/students', [GrowthReportController::class, 'students']);
     Route::get('reports/growth', [GrowthReportController::class, 'index']);
     // تقرير التسويق: الطلاب حسب الموقع (دولة ← ولاية) × المنهج
     Route::get('reports/students-location/export', [StudentsLocationReportController::class, 'export']);

@@ -8,6 +8,7 @@ use App\Services\GrowthReportService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -43,6 +44,35 @@ class GrowthReportController extends Controller
             new GrowthReportExport($this->service->getReport($from, $to, $request->user()->isAdmin()), 'period'),
             "growth-{$from->toDateString()}-to-{$to->toDateString()}.xlsx",
         );
+    }
+
+    /**
+     * لائحة الطلاب المطابقين لعنصر ضمن breakdowns.students (منهج/مادة/صف/نشاط جلسات) — تغذّي درجاً
+     * جانبياً فقط بصفحة "نمو المنصة"، وهي بيانات أدمن حصراً تماماً مثل breakdowns نفسها (لا المحاسب).
+     */
+    public function students(Request $request)
+    {
+        $this->authorize('view-finance-reports');
+        abort_unless($request->user()->isAdmin(), 403);
+
+        $id = fn (string $field, string $table) => ['nullable', Rule::when(
+            $request->input($field) !== 'none',
+            ['integer', "exists:{$table},id"],
+        )];
+
+        $filters = $request->validate([
+            'curriculum_id' => $id('curriculum_id', 'curricula'),
+            'grade' => ['nullable', Rule::when($request->input('grade') !== 'none', [Rule::in(range(1, 12))])],
+            'subject_id' => ['nullable', 'integer', 'exists:subjects,id'],
+            'has_sessions' => ['nullable', Rule::in(['yes', 'no'])],
+            'joined_from' => ['nullable', 'date'],
+            'joined_to' => ['nullable', 'date'],
+            'sessions_from' => ['nullable', 'date'],
+            'sessions_to' => ['nullable', 'date'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        return $this->paginate($this->service->students($filters, $request->integer('per_page', 10)));
     }
 
     /** مقارنة شهرين يختارهما المستخدم (first ثم second) — الشهر الجاري حتى الآن */
