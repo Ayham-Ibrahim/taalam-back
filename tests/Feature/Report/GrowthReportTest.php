@@ -5,7 +5,10 @@ namespace Tests\Feature\Report;
 use App\Models\AuditLog;
 use App\Models\Booking;
 use App\Models\ClassSession;
+use App\Models\Course;
+use App\Models\Curriculum;
 use App\Models\Employee;
+use App\Models\Enrollment;
 use App\Models\Expense;
 use App\Models\Package;
 use App\Models\Payment;
@@ -364,10 +367,296 @@ class GrowthReportTest extends TestCase
 
         $this->assertSame(['finance'], array_keys($response->json('data.kpis')));
         $this->assertArrayNotHasKey('newStudents', $response->json('data.trend.0'));
+        $this->assertNull($response->json('data.breakdowns'));
 
         $this->app['auth']->forgetGuards();
         $teacher = User::factory()->teacher()->create();
         $this->withToken($teacher->createToken('t')->plainTextToken)->getJson('/api/reports/growth')->assertForbidden();
+    }
+
+    public function test_breakdowns_show_new_teachers_and_students_by_curriculum_subject_and_grade(): void
+    {
+        Carbon::setTestNow('2026-11-20 12:00:00');
+
+        $american = Curriculum::create(['code' => 'american', 'name_ar' => 'أمريكي']);
+        $british = Curriculum::create(['code' => 'british', 'name_ar' => 'بريطاني']);
+        $math = Subject::create(['code' => 'math-bd', 'name_ar' => 'رياضيات']);
+        $physics = Subject::create(['code' => 'physics-bd', 'name_ar' => 'فيزياء']);
+
+        // معلم جديد يدرّس منهجين ومادة واحدة لصفين
+        $teacher = $this->teacher('2026-11-05');
+        $teacher->curricula()->sync([$american->id, $british->id]);
+        $teacher->subjects()->sync([$math->id]);
+        $teacher->update(['grades' => [9, 10]]);
+
+        // معلم قديم خارج الفترة — لا يُحتسب بالتوزيع
+        $oldTeacher = $this->teacher('2026-01-01');
+        $oldTeacher->curricula()->sync([$american->id]);
+
+        // طالب 1: منهج وصف محدَّدان + أول حجز بمادة الفيزياء
+        $student1 = $this->student('2026-11-03', ['curriculum_id' => $american->id, 'grade' => 9]);
+        $this->bookingWithSubject($this->teacher('2026-01-01'), $student1, $physics, '2026-11-04');
+
+        // طالب 2: بلا منهج/صف محدَّد وبلا أي حجز — يدخل توزيع المنهج/الصف بخانة "غير محدَّد"، ويغيب عن توزيع المادة
+        $this->student('2026-11-06');
+
+        // طالب 3: حجزان بمادتين مختلفتين — يُحتسب بالمادة الأسبق (رياضيات) لا الأحدث (فيزياء)
+        $student3 = $this->student('2026-11-07');
+        $sameTeacher = $this->teacher('2026-01-01');
+        $this->bookingWithSubject($sameTeacher, $student3, $physics, '2026-11-10');
+        $this->bookingWithSubject($sameTeacher, $student3, $math, '2026-11-08');
+
+        // طالب 4: بلا حجز باقة إطلاقاً، بس مسجَّل بدورة (رياضيات) — يُحتسب أيضاً من Enrollment لا Booking فقط
+        // (الدورات حصراً لمراكز التدريب/معلمي الجامعات — قيد DB trigger)
+        $student4 = $this->student('2026-11-09');
+        $trainingCenter = Teacher::create(['user_id' => User::factory()->teacher()->create()->id, 'teacher_type' => 'training_center', 'status' => 'verified']);
+        $this->enrollmentWithSubject($trainingCenter, $student4, $math, '2026-11-09');
+
+        $response = $this->withToken(User::factory()->admin()->create()->createToken('t')->plainTextToken)
+            ->getJson('/api/reports/growth')
+            ->assertOk();
+
+        $teacherCurricula = collect($response->json('data.breakdowns.teachers.curricula'));
+        $this->assertEqualsCanonicalizing([$american->id, $british->id], $teacherCurricula->pluck('id')->all());
+        $this->assertSame(1, $teacherCurricula->firstWhere('id', $american->id)['count']);
+        $this->assertSame(1, $teacherCurricula->firstWhere('id', $british->id)['count']);
+
+        $teacherSubjects = collect($response->json('data.breakdowns.teachers.subjects'));
+        $this->assertSame([$math->id], $teacherSubjects->pluck('id')->all());
+        $this->assertSame(1, $teacherSubjects->first()['count']);
+
+        $teacherGrades = collect($response->json('data.breakdowns.teachers.grades'));
+        $this->assertSame([9, 10], $teacherGrades->pluck('grade')->all());
+        $this->assertSame([1, 1], $teacherGrades->pluck('count')->all());
+
+        $studentCurricula = collect($response->json('data.breakdowns.students.curricula'));
+        $this->assertSame(1, $studentCurricula->firstWhere('id', $american->id)['count']);
+        $this->assertSame(3, $studentCurricula->firstWhere('id', null)['count']);
+
+        $studentGrades = collect($response->json('data.breakdowns.students.grades'));
+        $this->assertSame(1, $studentGrades->firstWhere('grade', 9)['count']);
+        $this->assertSame(3, $studentGrades->firstWhere('grade', null)['count']);
+
+        $studentSubjects = collect($response->json('data.breakdowns.students.subjects'));
+        $this->assertCount(2, $studentSubjects);
+        $this->assertSame(1, $studentSubjects->firstWhere('id', $physics->id)['count']);
+        $this->assertSame(2, $studentSubjects->firstWhere('id', $math->id)['count']);
+    }
+
+    /**
+     * نفس منطق has_sessions بصفحة "إدارة المعلمين" بالضبط: يشمل كل المعلمين (مش بس المسجَّلين حديثاً
+     * بالفترة)، ويعتمد وجود حصة مجدوَلة ضمن الفترة بغض النظر عن حالتها.
+     */
+    public function test_breakdowns_show_teacher_session_activity_for_the_period(): void
+    {
+        Carbon::setTestNow('2026-11-20 12:00:00');
+
+        // معلم قديم (انضم قبل سنة) بس عنده حصة داخل الفترة الحالية — يُحتسب "لديهم جلسات"
+        $activeOldTeacher = $this->teacher('2025-01-01');
+        $this->classSession($activeOldTeacher, '2026-11-10');
+
+        // معلم جديد بالفترة، بس حصته خارج الفترة تماماً — يُحتسب "ليس لديهم جلسات"
+        $newTeacherNoSessionInRange = $this->teacher('2026-11-05');
+        $this->classSession($newTeacherNoSessionInRange, '2026-01-01');
+
+        // معلم بلا أي حصة إطلاقاً — "ليس لديهم جلسات"
+        $this->teacher('2026-11-06');
+
+        $response = $this->withToken(User::factory()->admin()->create()->createToken('t')->plainTextToken)
+            ->getJson('/api/reports/growth')
+            ->assertOk();
+
+        $activity = collect($response->json('data.breakdowns.teachers.sessionActivity'))->keyBy('key');
+        $this->assertSame(1, $activity['with_sessions']['count']);
+        $this->assertSame(2, $activity['without_sessions']['count']);
+    }
+
+    /**
+     * كل عنصر بتوزيعات المعلمين الجدد (منهج/مادة/صف) لازم ينقسم لديهم/ليس لديهم جلسات بنفس منطق
+     * "نشاط الجلسات" أعلاه، ومجموعهما يساوي العدد الكلي للعنصر دائماً.
+     */
+    public function test_breakdowns_split_each_teacher_item_by_session_activity(): void
+    {
+        Carbon::setTestNow('2026-11-20 12:00:00');
+
+        $american = Curriculum::create(['code' => 'american-sa', 'name_ar' => 'أمريكي']);
+        $math = Subject::create(['code' => 'math-sa', 'name_ar' => 'رياضيات']);
+
+        // معلمان جديدان بنفس المنهج/المادة/الصف — واحد عنده حصة بالفترة، والتاني بلا أي حصة
+        $active = $this->teacher('2026-11-05');
+        $active->curricula()->sync([$american->id]);
+        $active->subjects()->sync([$math->id]);
+        $active->update(['grades' => [9]]);
+        $this->classSession($active, '2026-11-10');
+
+        $inactive = $this->teacher('2026-11-06');
+        $inactive->curricula()->sync([$american->id]);
+        $inactive->subjects()->sync([$math->id]);
+        $inactive->update(['grades' => [9]]);
+
+        $response = $this->withToken(User::factory()->admin()->create()->createToken('t')->plainTextToken)
+            ->getJson('/api/reports/growth')
+            ->assertOk();
+
+        $curricula = collect($response->json('data.breakdowns.teachers.curricula'))->firstWhere('id', $american->id);
+        $this->assertSame(2, $curricula['count']);
+        $this->assertSame(1, $curricula['withSessions']);
+        $this->assertSame(1, $curricula['withoutSessions']);
+
+        $subjects = collect($response->json('data.breakdowns.teachers.subjects'))->firstWhere('id', $math->id);
+        $this->assertSame(2, $subjects['count']);
+        $this->assertSame(1, $subjects['withSessions']);
+        $this->assertSame(1, $subjects['withoutSessions']);
+
+        $grades = collect($response->json('data.breakdowns.teachers.grades'))->firstWhere('grade', 9);
+        $this->assertSame(2, $grades['count']);
+        $this->assertSame(1, $grades['withSessions']);
+        $this->assertSame(1, $grades['withoutSessions']);
+    }
+
+    /** نفس اختبار المعلمين أعلاه، بس لتوزيعات الطلاب — "حضور" الطالب يُحتسب عبر SessionAttendee لا ClassSession.teacher_id */
+    public function test_breakdowns_split_each_student_item_by_session_activity(): void
+    {
+        Carbon::setTestNow('2026-11-20 12:00:00');
+
+        $american = Curriculum::create(['code' => 'american-ssa', 'name_ar' => 'أمريكي']);
+        $math = Subject::create(['code' => 'math-ssa', 'name_ar' => 'رياضيات']);
+        $teacher = $this->teacher('2026-01-01');
+
+        // طالبان جديدان بنفس المنهج/الصف/المادة (أول حجز) — واحد حاضر حصة بالفترة، والتاني لأ
+        $attending = $this->student('2026-11-05', ['curriculum_id' => $american->id, 'grade' => 9]);
+        $attendingBooking = $this->bookingWithSubject($teacher, $attending, $math, '2026-11-06');
+        $session = ClassSession::create(['teacher_id' => $teacher->id, 'booking_id' => $attendingBooking->id, 'scheduled_at' => Carbon::parse('2026-11-10')]);
+        SessionAttendee::create(['class_session_id' => $session->id, 'student_id' => $attending->id, 'booking_id' => $attendingBooking->id, 'attendance' => 'registered']);
+
+        $notAttending = $this->student('2026-11-06', ['curriculum_id' => $american->id, 'grade' => 9]);
+        $this->bookingWithSubject($teacher, $notAttending, $math, '2026-11-07');
+
+        $response = $this->withToken(User::factory()->admin()->create()->createToken('t')->plainTextToken)
+            ->getJson('/api/reports/growth')
+            ->assertOk();
+
+        $curricula = collect($response->json('data.breakdowns.students.curricula'))->firstWhere('id', $american->id);
+        $this->assertSame(2, $curricula['count']);
+        $this->assertSame(1, $curricula['withSessions']);
+        $this->assertSame(1, $curricula['withoutSessions']);
+
+        $grades = collect($response->json('data.breakdowns.students.grades'))->firstWhere('grade', 9);
+        $this->assertSame(2, $grades['count']);
+        $this->assertSame(1, $grades['withSessions']);
+        $this->assertSame(1, $grades['withoutSessions']);
+
+        $subjects = collect($response->json('data.breakdowns.students.subjects'))->firstWhere('id', $math->id);
+        $this->assertSame(2, $subjects['count']);
+        $this->assertSame(1, $subjects['withSessions']);
+        $this->assertSame(1, $subjects['withoutSessions']);
+    }
+
+    private function classSession(Teacher $teacher, string $scheduledAt): ClassSession
+    {
+        $student = Student::create(['user_id' => User::factory()->student()->create()->id, 'education_type' => 'school']);
+        $subject = Subject::create(['code' => 'cs-'.uniqid(), 'name_ar' => 'مادة']);
+
+        $package = Package::create([
+            'teacher_id' => $teacher->id,
+            'title' => 'باقة',
+            'subject_id' => $subject->id,
+            'session_format' => 'individual',
+            'capacity' => 1,
+            'sessions_count' => 4,
+            'teacher_price' => 100,
+            'platform_margin_percent' => 60,
+            'student_price' => 640,
+            'platform_revenue' => 240,
+            'status' => 'active',
+            'approved_at' => now(),
+        ]);
+
+        $booking = Booking::create([
+            'reference' => 'BK-'.strtoupper(uniqid()),
+            'student_id' => $student->id,
+            'teacher_id' => $teacher->id,
+            'package_id' => $package->id,
+            'amount_paid' => 640,
+            'teacher_amount' => 400,
+            'platform_amount' => 240,
+            'margin_percent_snapshot' => 60,
+            'sessions_total' => 4,
+            'sessions_remaining' => 4,
+            'status' => 'confirmed',
+        ]);
+
+        return ClassSession::create([
+            'teacher_id' => $teacher->id,
+            'booking_id' => $booking->id,
+            'scheduled_at' => Carbon::parse($scheduledAt),
+        ]);
+    }
+
+    /**
+     * درج "نمو المنصة" الجانبي — كل فلتر هون لازم يرجّع بالضبط نفس الطلاب يلي بنى عليهم breakdowns
+     * عدّه (curriculum_id/grade بما فيها "none"، subject_id عبر أول حجز، has_sessions).
+     */
+    public function test_students_drilldown_matches_breakdown_filters(): void
+    {
+        Carbon::setTestNow('2026-11-20 12:00:00');
+
+        $american = Curriculum::create(['code' => 'american-sd', 'name_ar' => 'أمريكي']);
+        $math = Subject::create(['code' => 'math-sd', 'name_ar' => 'رياضيات']);
+        $physics = Subject::create(['code' => 'physics-sd', 'name_ar' => 'فيزياء']);
+        $teacher = $this->teacher('2026-01-01');
+
+        // مطابق تماماً: منهج+صف، أول حجز بالرياضيات، وحصة داخل الفترة
+        $matching = $this->student('2026-11-05', ['curriculum_id' => $american->id, 'grade' => 9]);
+        $matchingBooking = $this->bookingWithSubject($teacher, $matching, $math, '2026-11-06');
+        $session = ClassSession::create(['teacher_id' => $teacher->id, 'booking_id' => $matchingBooking->id, 'scheduled_at' => Carbon::parse('2026-11-10')]);
+        SessionAttendee::create(['class_session_id' => $session->id, 'student_id' => $matching->id, 'booking_id' => $matchingBooking->id, 'attendance' => 'registered']);
+
+        // نفس منهج/صف/مادة، بس بلا أي حصة إطلاقاً
+        $noSession = $this->student('2026-11-06', ['curriculum_id' => $american->id, 'grade' => 9]);
+        $this->bookingWithSubject($teacher, $noSession, $math, '2026-11-07');
+
+        // نفس منهج/صف، بس أول مادة فيزياء لا رياضيات
+        $differentSubject = $this->student('2026-11-07', ['curriculum_id' => $american->id, 'grade' => 9]);
+        $this->bookingWithSubject($teacher, $differentSubject, $physics, '2026-11-08');
+
+        // بلا منهج ولا صف محدَّدين إطلاقاً
+        $unspecified = $this->student('2026-11-08');
+
+        $token = User::factory()->admin()->create()->createToken('t')->plainTextToken;
+        $period = 'joined_from=2026-11-01&joined_to=2026-11-30';
+
+        $byCurriculumGrade = $this->withToken($token)
+            ->getJson("/api/reports/growth/students?curriculum_id={$american->id}&grade=9&{$period}")
+            ->assertOk();
+        $this->assertEqualsCanonicalizing(
+            [$matching->id, $noSession->id, $differentSubject->id],
+            collect($byCurriculumGrade->json('data'))->pluck('id')->all(),
+        );
+
+        $bySubject = $this->withToken($token)
+            ->getJson("/api/reports/growth/students?subject_id={$math->id}&{$period}")
+            ->assertOk();
+        $this->assertEqualsCanonicalizing(
+            [$matching->id, $noSession->id],
+            collect($bySubject->json('data'))->pluck('id')->all(),
+        );
+
+        $withSessions = $this->withToken($token)
+            ->getJson("/api/reports/growth/students?has_sessions=yes&{$period}&sessions_from=2026-11-01&sessions_to=2026-11-30")
+            ->assertOk();
+        $this->assertSame([$matching->id], collect($withSessions->json('data'))->pluck('id')->all());
+
+        $none = $this->withToken($token)
+            ->getJson("/api/reports/growth/students?curriculum_id=none&grade=none&{$period}")
+            ->assertOk();
+        $this->assertSame([$unspecified->id], collect($none->json('data'))->pluck('id')->all());
+
+        $this->app['auth']->forgetGuards();
+        $accountant = User::factory()->create(['role' => 'accountant']);
+        $this->withToken($accountant->createToken('t')->plainTextToken)
+            ->getJson('/api/reports/growth/students')
+            ->assertForbidden();
     }
 
     public function test_period_validation(): void
@@ -436,6 +725,81 @@ class GrowthReportTest extends TestCase
         }
 
         return $booking->fresh();
+    }
+
+    private function bookingWithSubject(Teacher $teacher, Student $student, Subject $subject, string $createdAt): Booking
+    {
+        $package = Package::create([
+            'teacher_id' => $teacher->id,
+            'title' => 'باقة',
+            'subject_id' => $subject->id,
+            'session_format' => 'individual',
+            'capacity' => 1,
+            'sessions_count' => 4,
+            'teacher_price' => 100,
+            'platform_margin_percent' => 60,
+            'student_price' => 640,
+            'platform_revenue' => 240,
+            'status' => 'active',
+            'approved_at' => now(),
+        ]);
+
+        $booking = Booking::create([
+            'reference' => 'BK-'.strtoupper(uniqid()),
+            'student_id' => $student->id,
+            'teacher_id' => $teacher->id,
+            'package_id' => $package->id,
+            'amount_paid' => 640,
+            'teacher_amount' => 400,
+            'platform_amount' => 240,
+            'margin_percent_snapshot' => 60,
+            'sessions_total' => 4,
+            'sessions_remaining' => 4,
+            'status' => 'confirmed',
+        ]);
+        Booking::whereKey($booking->id)->update(['created_at' => Carbon::parse($createdAt)]);
+
+        return $booking->fresh();
+    }
+
+    private function enrollmentWithSubject(Teacher $teacher, Student $student, Subject $subject, string $createdAt): Enrollment
+    {
+        $field = \App\Models\CourseField::create(['code' => 'field-'.uniqid(), 'name_ar' => 'مجال']);
+        $course = Course::create([
+            'teacher_id' => $teacher->id,
+            'title' => 'دورة',
+            'course_field_id' => $field->id,
+            'subject_id' => $subject->id,
+            'start_date' => now()->toDateString(),
+            'end_date' => now()->addMonth()->toDateString(),
+            'total_sessions' => 4,
+            'max_seats' => 20,
+            'provider_price' => 100,
+            'platform_margin_percent' => 50,
+            'student_price' => 150,
+            'platform_revenue' => 50,
+            'status' => 'active',
+            'approved_at' => now(),
+            'requires_laptop' => false,
+            'materials_included' => true,
+            'has_practical_exercises' => true,
+            'sessions_recorded' => false,
+        ]);
+
+        $enrollment = Enrollment::create([
+            'reference' => 'EN-'.strtoupper(uniqid()),
+            'student_id' => $student->id,
+            'course_id' => $course->id,
+            'teacher_id' => $teacher->id,
+            'amount_paid' => 150,
+            'provider_amount' => 100,
+            'platform_amount' => 50,
+            'margin_percent_snapshot' => 50,
+            'status' => 'confirmed',
+        ]);
+        Enrollment::whereKey($enrollment->id)->update(['created_at' => Carbon::parse($createdAt)]);
+
+        return $enrollment->fresh();
     }
 
     private function payment(Booking $booking, float $amount, float $platform, string $paidAt): void

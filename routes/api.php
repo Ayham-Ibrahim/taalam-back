@@ -67,6 +67,8 @@ use App\Http\Controllers\Student\StudentController;
 use App\Http\Controllers\Student\StudentImportController;
 use App\Http\Controllers\SupporterPayout\SupporterPayoutController;
 use App\Http\Controllers\SupportPackage\SupportPackageController;
+use App\Http\Controllers\AcademicSupporter\PublicSupportPackageController;
+use App\Http\Controllers\SupportPackagePurchase\GuestSupportPackagePurchaseController;
 use App\Http\Controllers\SupportPackagePurchase\SupportPackagePurchaseController;
 use App\Http\Controllers\Admin\CurriculumSubjectAdminController;
 use App\Http\Controllers\CurriculumStageGradeController;
@@ -210,6 +212,13 @@ Route::get('packages/{package}/available-slots', [PackageController::class, 'ava
 // حجز الباقة المجانية بلا حساب — رمز تحقق على البريد ثم الحجز به (GuestTrialBookingService)
 Route::middleware('throttle:guest-otp')->post('packages/{package}/guest-trial/code', [GuestTrialBookingController::class, 'sendCode']);
 Route::middleware('throttle:guest-trial')->post('packages/{package}/guest-trial/bookings', [GuestTrialBookingController::class, 'store']);
+
+// شراء باقة دعم أكاديمي عبر رابط مشاركة بلا حساب — رمز تحقق على واتساب ثم الشراء به (GuestSupportPackagePurchaseService)
+Route::middleware('throttle:phone-otp')->post('support-packages/{supportPackage}/guest-purchase/code', [GuestSupportPackagePurchaseController::class, 'sendCode']);
+Route::middleware('throttle:phone-login')->post('support-packages/{supportPackage}/guest-purchase', [GuestSupportPackagePurchaseController::class, 'store']);
+
+// عرض باقة دعم واحدة عبر رابط مشاركة مباشر — بلا تصفّح عام للداعم نفسه (راجع PublicSupportPackageController)
+Route::get('support-packages/{supportPackage}/public', [PublicSupportPackageController::class, 'show']);
 
 // صفحة هبوط الحملة الإعلانية والتسجيل من رابطها — بلا مصادقة عمداً
 Route::get('campaigns/{slug}', [CampaignController::class, 'show']);
@@ -515,6 +524,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('reports/growth/months/export', [GrowthReportController::class, 'exportMonths']);
     Route::get('reports/growth/months', [GrowthReportController::class, 'compareMonths']);
     Route::get('reports/growth/export', [GrowthReportController::class, 'export']);
+    Route::get('reports/growth/students', [GrowthReportController::class, 'students']);
     Route::get('reports/growth', [GrowthReportController::class, 'index']);
     // تقرير التسويق: الطلاب حسب الموقع (دولة ← ولاية) × المنهج
     Route::get('reports/students-location/export', [StudentsLocationReportController::class, 'export']);

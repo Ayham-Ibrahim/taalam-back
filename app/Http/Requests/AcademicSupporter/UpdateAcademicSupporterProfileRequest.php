@@ -23,6 +23,8 @@ class UpdateAcademicSupporterProfileRequest extends FormRequest
             'subject_ids.*' => ['integer', 'exists:subjects,id'],
             'language_ids' => ['nullable', 'array', 'max:20'],
             'language_ids.*' => ['integer', 'exists:languages,id'],
+            'university_id' => ['nullable', 'integer', 'exists:universities,id'],
+            'major_id' => ['nullable', 'integer', 'exists:majors,id'],
 
             // بريد الدخول ورقمه للأدمن حصراً — لا يظهران بـ validated() لغير الأدمن، فلا يغيّرهما الداعم من هنا
             ...($this->user()->isAdmin() ? $this->accountRules() : []),

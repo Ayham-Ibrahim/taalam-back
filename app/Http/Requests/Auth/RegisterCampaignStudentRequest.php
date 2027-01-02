@@ -24,7 +24,7 @@ class RegisterCampaignStudentRequest extends FormRequest
         return $this->withPhoneRegistration([
             'name' => ['required', 'string', 'max:150'],
             'email' => ['required', 'email', 'max:150', Rule::unique('users', 'email')->where(fn ($q) => $q->where('account_type', '!=', 'guest'))],
-            'phone' => ['required', 'string', 'max:25', new UniquePhone],
+            'phone' => ['required', 'string', 'max:25', new UniquePhone(excludeGuestAccounts: true)],
             'password' => ['required', 'confirmed', Password::defaults()],
             'timezone' => ['nullable', 'string', 'max:64'],
             // موقع الطالب القادم من الحملة — يقيس به التسويق وصول كل حملة جغرافياً

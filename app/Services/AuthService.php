@@ -7,6 +7,7 @@ use App\Models\LegalPage;
 use App\Models\Student;
 use App\Models\Teacher;
 use App\Models\User;
+use App\Support\PhoneNormalizer;
 use App\Traits\LogsAuditEvents;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -143,16 +144,24 @@ class AuthService
     }
 
     /**
-     * زائر حجز الباقة المجانية ببريده فقط له حساب ظل (guest) بنفس البريد — تسجيله لاحقاً
-     * يحوّل ذلك الحساب نفسه (ومعه حجوزاته وجلساته) بدل رفض البريد كمستخدم. غير ذلك حساب جديد.
+     * زائر حجز الباقة المجانية ببريده فقط، أو زائر اشترى باقة دعم برقم هاتفه فقط
+     * (GuestSupportPackagePurchaseService)، له حساب ظل (guest) بنفس البريد أو الرقم —
+     * تسجيله لاحقاً يحوّل ذلك الحساب نفسه (ومعه حجوزاته ومشترياته) بدل رفض البريد/الرقم
+     * كمستخدم، أو ترك حساب الظل يتيماً بلا طريقة دخول (حسابات الظل ممنوعة من الدخول
+     * المباشر عمداً، راجع PhoneOtpService::loginCandidates). غير ذلك حساب جديد.
      *
      * @return array{0: User, 1: Student}
      */
     public function createOrUpgradeGuestStudent(array $userAttributes, array $studentAttributes): array
     {
-        // التسجيل بالهاتف بلا بريد — لا حساب ظل يُطابَق (where('email', null) كانت ستصير whereNull)
-        $guest = $userAttributes['email'] === null ? null : User::where('email', $userAttributes['email'])
-            ->where('account_type', User::ACCOUNT_GUEST)
+        $normalizedPhone = isset($userAttributes['phone']) ? PhoneNormalizer::toInternational($userAttributes['phone']) : null;
+
+        // لا بريد صالح ولا رقم صالح للمطابقة — لا حساب ظل يُطابَق (where('email', null) كانت ستصير whereNull)
+        $guest = ($userAttributes['email'] === null && $normalizedPhone === null) ? null : User::where('account_type', User::ACCOUNT_GUEST)
+            ->where(function ($q) use ($userAttributes, $normalizedPhone) {
+                $q->when($userAttributes['email'] !== null, fn ($q2) => $q2->orWhere('email', $userAttributes['email']))
+                    ->when($normalizedPhone !== null, fn ($q2) => $q2->orWhere('normalized_phone', $normalizedPhone));
+            })
             ->lockForUpdate()
             ->first();
 

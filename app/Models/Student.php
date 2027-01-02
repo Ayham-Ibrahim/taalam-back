@@ -124,6 +124,11 @@ class Student extends Model
         return $this->hasMany(Enrollment::class);
     }
 
+    public function sessionAttendees()
+    {
+        return $this->hasMany(SessionAttendee::class);
+    }
+
     public function complaints()
     {
         return $this->hasMany(Complaint::class);

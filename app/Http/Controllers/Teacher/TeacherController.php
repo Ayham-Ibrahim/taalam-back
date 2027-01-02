@@ -37,6 +37,17 @@ class TeacherController extends Controller
     {
         $this->authorize('viewAny', Teacher::class);
 
+        $request->validate([
+            'has_sessions' => ['nullable', 'in:yes,no'],
+            'subject_id' => ['nullable', 'integer', 'exists:subjects,id'],
+            'joined_from' => ['nullable', 'date'],
+            'joined_to' => ['nullable', 'date'],
+            'sessions_from' => ['nullable', 'date'],
+            'sessions_to' => ['nullable', 'date'],
+            'curriculum_id' => ['nullable', 'integer', 'exists:curricula,id'],
+            'grade' => ['nullable', 'integer', 'min:1', 'max:12'],
+        ]);
+
         $teachers = $this->filteredQuery($request)
             ->with('user:id,name,email,phone')
             ->paginate($request->integer('per_page', 20));
@@ -48,6 +59,17 @@ class TeacherController extends Controller
     public function export(Request $request)
     {
         $this->authorize('viewAny', Teacher::class);
+
+        $request->validate([
+            'has_sessions' => ['nullable', 'in:yes,no'],
+            'subject_id' => ['nullable', 'integer', 'exists:subjects,id'],
+            'joined_from' => ['nullable', 'date'],
+            'joined_to' => ['nullable', 'date'],
+            'sessions_from' => ['nullable', 'date'],
+            'sessions_to' => ['nullable', 'date'],
+            'curriculum_id' => ['nullable', 'integer', 'exists:curricula,id'],
+            'grade' => ['nullable', 'integer', 'min:1', 'max:12'],
+        ]);
 
         $columns = $request->validate(TeachersExport::columns()->rules())['columns'] ?? null;
 
@@ -88,6 +110,47 @@ class TeacherController extends Controller
                         ->where('comment', '!=', ''),
                 ),
             )
+            // has_sessions: yes/no — عنده جلسة واحدة على الأقل (أو ولا وحدة)، ضمن sessions_from/sessions_to
+            // إن حُدِّدت (فترة الجلسة نفسها — لا علاقة لها بـjoined_from/joined_to تاريخ التسجيل)
+            ->when(
+                $request->filled('has_sessions'),
+                fn ($q) => $request->string('has_sessions')->value() === 'yes'
+                    ? $q->whereHas('classSessions', fn ($s) => $this->scopeSessionsByDate($s, $request))
+                    : $q->whereDoesntHave('classSessions', fn ($s) => $this->scopeSessionsByDate($s, $request)),
+            )
+            // subject_id: عنده جلسة واحدة على الأقل بهاد المادة — عبر باقة حجزها (booking) أو دورة (course)، ضمن نفس الفترة إن حُدِّدت
+            ->when(
+                $request->filled('subject_id'),
+                fn ($q) => $q->whereHas(
+                    'classSessions',
+                    fn ($s) => $this->scopeSessionsByDate($s, $request)->where(
+                        fn ($w) => $w
+                            ->whereHas('booking.package', fn ($p) => $p->where('subject_id', $request->integer('subject_id')))
+                            ->orWhereHas('course', fn ($c) => $c->where('subject_id', $request->integer('subject_id'))),
+                    ),
+                ),
+            )
+            // curriculum_id: عنده هالمنهج بملفه (teacher_curriculum) — حصراً المعلم المدرسي عملياً
+            // (غير المدرسي ما عندو مناهج بملفه إطلاقاً، فينحصر تلقائياً بلا حاجة لشرط teacher_type صريح)
+            ->when(
+                $request->filled('curriculum_id'),
+                fn ($q) => $q->whereHas('curricula', fn ($c) => $c->where('curricula.id', $request->integer('curriculum_id'))),
+            )
+            // grade: يعلّم هالصف (عمود teachers.grades — JSON) — نفس منطق curriculum_id، فاضي لغير المدرسي فينحصر تلقائياً
+            ->when(
+                $request->filled('grade'),
+                fn ($q) => $q->whereJsonContains('teachers.grades', $request->integer('grade')),
+            )
+            // sessions_from/sessions_to بلا has_sessions ولا subject_id صريحين: يكافئ has_sessions=yes
+            // بنفس الفترة — "عندو جلسات بهالفترة" هو بالضبط السؤال يلي حقل تاريخ بلا خيار إضافي بيعنيه
+            ->when(
+                ($request->filled('sessions_from') || $request->filled('sessions_to'))
+                    && ! $request->filled('has_sessions') && ! $request->filled('subject_id'),
+                fn ($q) => $q->whereHas('classSessions', fn ($s) => $this->scopeSessionsByDate($s, $request)),
+            )
+            // تاريخ الانضمام (teachers.created_at) — نفس نطاق التقارير الأخرى، ضمنيّ من بداية/نهاية اليوم
+            ->when($request->filled('joined_from'), fn ($q) => $q->whereDate('teachers.created_at', '>=', $request->date('joined_from')))
+            ->when($request->filled('joined_to'), fn ($q) => $q->whereDate('teachers.created_at', '<=', $request->date('joined_to')))
             // sort اختياري — يُستخدم حالياً فقط من مُنتقي المعلم بمحرّر "التقييمات المميزة"
             // بالصفحة الرئيسية (الأعلى تقييماً/الأكثر تقييمات)؛ القائمة العادية تبقى latest()
             ->when(
@@ -99,6 +162,14 @@ class TeacherController extends Controller
                 },
                 fn ($q) => $q->latest(),
             );
+    }
+
+    /** فترة الجلسة نفسها (class_sessions.scheduled_at) — مستقلة كليًا عن joined_from/joined_to تاريخ تسجيل المعلم */
+    private function scopeSessionsByDate(Builder $query, Request $request): Builder
+    {
+        return $query
+            ->when($request->filled('sessions_from'), fn ($q) => $q->whereDate('class_sessions.scheduled_at', '>=', $request->date('sessions_from')))
+            ->when($request->filled('sessions_to'), fn ($q) => $q->whereDate('class_sessions.scheduled_at', '<=', $request->date('sessions_to')));
     }
 
     /**

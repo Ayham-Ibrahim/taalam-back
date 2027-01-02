@@ -21,6 +21,9 @@ class PhoneVerification extends Model
     /** ربط رقم بحساب قديم بلا رقم بعد إثبات بريده وكلمة مروره — PhoneOtpService::linkPhone */
     public const PURPOSE_LINK = 'link_phone';
 
+    /** شراء باقة دعم بلا حساب (رابط مشاركة) — PhoneOtpService::sendGuestPurchaseCode/verifyGuestPurchaseCode */
+    public const PURPOSE_GUEST_PURCHASE = 'guest_purchase';
+
     protected $fillable = [
         'phone',
         'purpose',
